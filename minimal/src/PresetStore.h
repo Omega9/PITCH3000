@@ -23,6 +23,13 @@ public:
   static constexpr const char* kParamsTag = "PARAMS";
   static constexpr const char* kDefaultPresetId = "default";
   static constexpr const char* kDefaultPresetName = "Default";
+  // v1 (PITCH3000 0.2.0): pitchWindow was a 5-way choice with a 10 ms first
+  // entry (0=10, 1=20, 2=30, 3=40, 4=60). v2 uses the four TONE3000 windows
+  // (0=20, 1=30, 2=40, 3=60); v1 files are remapped on read.
+  static constexpr int kFormatVersion = 2;
+  // Remaps a v1 preset's pitchWindow index to the v2 choice and stamps the
+  // tree with kFormatVersion. Returns true when the tree was migrated.
+  static bool migratePitchWindow(juce::ValueTree& preset);
 
   explicit PresetStore(const juce::File& baseDir = {});
 

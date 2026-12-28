@@ -403,6 +403,49 @@ int main(int argc, char** argv) {
           "sanitizeStem replaces forbidden characters");
     check(proc.presetStore.sanitizeStem("...") == "Preset", "sanitizeStem falls back to Preset");
 
+    // v0.2.0 preset migration: pitchWindow was the 5-way choice
+    // (0=10, 1=20, 2=30, 3=40, 4=60 ms); v2 uses 0=20, 1=30, 2=40, 3=60 ms.
+    {
+      juce::ValueTree old = PresetStore::emptyPreset("old-buffer", "Old Buffer");
+      old.setProperty("version", 1, nullptr);
+      auto oldParams = old.getChildWithName(PresetStore::kParamsTag);
+      oldParams.setProperty("pitchWindow", 2.0, nullptr);  // old index 2 = 30 ms
+      oldParams.setProperty("pitchEnabled", 1.0, nullptr);
+      check(PresetStore::writePresetFile(tempDir.getChildFile("Old Buffer.p3kpreset"), old),
+            "v1 preset written to disk");
+      const auto loaded = proc.presetStore.load("old-buffer");
+      check(std::abs(static_cast<double>(loaded.getChildWithName(PresetStore::kParamsTag)
+                                             .getProperty("pitchWindow")) - 1.0) < 0.01 &&
+                static_cast<int>(loaded.getProperty("version", 0)) == PresetStore::kFormatVersion,
+            "v1 preset pitchWindow remapped to index 1 (30 ms) and version stamped");
+      check(proc.loadPreset("old-buffer"), "v1 preset loads");
+      check(std::abs(proc.parameters.getRawParameterValue("pitchWindow")->load() - 1.0f) < 0.01f &&
+                proc.getLatencySamples() == 768,
+            "v1 preset loads with the 30 ms window and 768-sample latency");
+    }
+
+    // v0.2.0 session state migration: pitchWindow normalized 0.5 meant old
+    // index 2 (30 ms) on the 5-way choice; it must restore as 30 ms (index 1).
+    {
+      juce::ValueTree oldRoot("PITCH3000_STATE");
+      oldRoot.setProperty("presetId", "default", nullptr);
+      oldRoot.setProperty("presetName", "Default", nullptr);
+      juce::ValueTree oldParams("PARAMETERS");
+      oldParams.setProperty("pitchWindow", 0.5, nullptr);  // old normalized 2/4 = 30 ms
+      oldParams.setProperty("pitchEnabled", 1.0, nullptr);
+      oldRoot.appendChild(oldParams, nullptr);
+      auto xml = oldRoot.createXml();
+      juce::MemoryBlock oldState;
+      juce::AudioProcessor::copyXmlToBinary(*xml, oldState);
+      Pitch3000Processor oldRestored;
+      oldRestored.setPlayConfigDetails(2, 2, sr, block);
+      oldRestored.prepareToPlay(sr, block);
+      oldRestored.setStateInformation(oldState.getData(), static_cast<int>(oldState.getSize()));
+      check(std::abs(oldRestored.parameters.getRawParameterValue("pitchWindow")->load() - 1.0f) < 0.01f &&
+                oldRestored.getLatencySamples() == 768,
+            "v0.2.0 session state migrates pitchWindow 30 ms to the 4-way choice");
+    }
+
     tempDir.deleteRecursively();
   }
 

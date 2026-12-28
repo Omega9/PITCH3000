@@ -32,11 +32,26 @@ PresetStore::PresetStore(const juce::File& baseDir) {
 
 juce::ValueTree PresetStore::emptyPreset(const juce::String& id, const juce::String& name) {
   juce::ValueTree tree(kPresetTag);
-  tree.setProperty("version", 1, nullptr);
+  tree.setProperty("version", kFormatVersion, nullptr);
   tree.setProperty("id", id, nullptr);
   tree.setProperty("name", name, nullptr);
   tree.appendChild(juce::ValueTree(kParamsTag), nullptr);
   return tree;
+}
+
+bool PresetStore::migratePitchWindow(juce::ValueTree& preset) {
+  if (!preset.isValid() || !preset.hasType(kPresetTag)) return false;
+  const int version = static_cast<int>(preset.getProperty("version", 1));
+  if (version >= kFormatVersion) return false;
+  auto params = preset.getChildWithName(kParamsTag);
+  if (params.isValid() && params.hasProperty("pitchWindow")) {
+    const int oldIndex = juce::roundToInt(static_cast<double>(params.getProperty("pitchWindow")));
+    // 10 ms and 20 ms both land on the first surviving window (20 ms);
+    // 30/40/60 ms shift down by one.
+    params.setProperty("pitchWindow", static_cast<double>(juce::jlimit(0, 3, oldIndex - 1)), nullptr);
+  }
+  preset.setProperty("version", kFormatVersion, nullptr);
+  return true;
 }
 
 juce::ValueTree PresetStore::makeDefaultPreset() {
@@ -105,6 +120,7 @@ juce::ValueTree PresetStore::readPresetFile(const juce::File& file) {
   auto tree = juce::ValueTree::fromXml(*xml);
   if (!tree.hasType(kPresetTag)) return {};
   if (!tree.getChildWithName(kParamsTag).isValid()) return {};
+  migratePitchWindow(tree);
   return tree;
 }
 
@@ -243,7 +259,7 @@ PresetStore::Info PresetStore::save(const juce::String& rawName,
                                                              : emptyPreset(id, name);
   if (!tree.getChildWithName(kParamsTag).isValid())
     tree.appendChild(juce::ValueTree(kParamsTag), nullptr);
-  tree.setProperty("version", 1, nullptr);
+  tree.setProperty("version", kFormatVersion, nullptr);
   tree.setProperty("id", id, nullptr);
   tree.setProperty("name", name, nullptr);
   if (!writePresetFile(file, tree)) return {};

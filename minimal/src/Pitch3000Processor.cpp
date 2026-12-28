@@ -279,6 +279,7 @@ juce::AudioProcessorEditor* Pitch3000Processor::createEditor() { return new Pitc
 
 void Pitch3000Processor::getStateInformation(juce::MemoryBlock& destData) {
   juce::ValueTree root("PITCH3000_STATE");
+  root.setProperty("stateVersion", 2, nullptr);
   root.setProperty("presetId", activePresetId_, nullptr);
   root.setProperty("presetName", activePresetName_, nullptr);
   root.appendChild(parameters.copyState(), nullptr);
@@ -295,8 +296,21 @@ void Pitch3000Processor::setStateInformation(const void* data, int sizeInBytes) 
 
   applyingPreset.store(true);
   const auto paramType = parameters.state.getType();
-  const auto paramState = root.getChildWithName(paramType);
-  if (paramState.isValid()) parameters.replaceState(paramState);
+  auto paramState = root.getChildWithName(paramType);
+  if (paramState.isValid()) {
+    // Pre-0.2.1 session states stored pitchWindow on the old 5-way choice
+    // (0=10, 1=20, 2=30, 3=40, 4=60 ms); remap its normalised value to the
+    // 4-way choice (0=20, 1=30, 2=40, 3=60 ms).
+    const int stateVersion = static_cast<int>(root.getProperty("stateVersion", 1));
+    if (stateVersion < 2 && paramState.hasProperty("pitchWindow")) {
+      paramState = paramState.createCopy();
+      const float oldNorm = static_cast<float>(static_cast<double>(paramState.getProperty("pitchWindow")));
+      const int oldIndex = juce::roundToInt(oldNorm * 4.0f);  // 5 choices -> 0..4
+      const int newIndex = juce::jlimit(0, 3, oldIndex - 1);
+      paramState.setProperty("pitchWindow", static_cast<double>(newIndex / 3.0f), nullptr);
+    }
+    parameters.replaceState(paramState);
+  }
 
   bool restoredMidi = false;
   for (int i = 0; i < root.getNumChildren(); ++i) {
@@ -336,7 +350,9 @@ juce::ValueTree Pitch3000Processor::capturePresetTree() const {
 
 bool Pitch3000Processor::applyPresetTree(const juce::ValueTree& tree) {
   if (!tree.isValid() || !tree.hasType(PresetStore::kPresetTag)) return false;
-  const auto params = tree.getChildWithName(PresetStore::kParamsTag);
+  auto migrated = tree;
+  PresetStore::migratePitchWindow(migrated);
+  const auto params = migrated.getChildWithName(PresetStore::kParamsTag);
   if (!params.isValid()) return false;
 
   applyingPreset.store(true);
