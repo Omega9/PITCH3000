@@ -25,11 +25,12 @@ public:
   static constexpr const char* kDefaultPresetName = "Default";
   // v1 (PITCH3000 0.2.0): pitchWindow was a 5-way choice with a 10 ms first
   // entry (0=10, 1=20, 2=30, 3=40, 4=60). v2 uses the four TONE3000 windows
-  // (0=20, 1=30, 2=40, 3=60); v1 files are remapped on read.
-  static constexpr int kFormatVersion = 2;
-  // Remaps a v1 preset's pitchWindow index to the v2 choice and stamps the
-  // tree with kFormatVersion. Returns true when the tree was migrated.
-  static bool migratePitchWindow(juce::ValueTree& preset);
+  // (0=20, 1=30, 2=40, 3=60). v3 adds the PEDAL block parameters (default
+  // PEDAL off, CC 4 / Foot Pedal).
+  static constexpr int kFormatVersion = 3;
+  // Applies v1->v2 pitchWindow remapping and v2->v3 PEDAL defaults, then
+  // stamps the tree with kFormatVersion. Returns true when migrated.
+  static bool migratePreset(juce::ValueTree& preset);
 
   explicit PresetStore(const juce::File& baseDir = {});
 

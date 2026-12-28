@@ -82,7 +82,7 @@ std::vector<float> runSine(Pitch3000Processor& proc, double sr, int blockSize, d
 }
 
 bool writeEditorShot(Pitch3000Editor& editor, const juce::File& file) {
-  editor.setSize(520, 660);
+  editor.setSize(520, 772);
   editor.resized();
   juce::Image image(juce::Image::ARGB, editor.getWidth(), editor.getHeight(), true);
   {
@@ -191,6 +191,25 @@ int main(int argc, char** argv) {
     check(proc.parameters.getParameter("inputLevel") == nullptr &&
               proc.parameters.getParameter("outputLevel") == nullptr,
           "Input and Output parameters removed");
+
+    // PEDAL defaults and latency: the window is shared with PITCH and the
+    // latency stays reported while PEDAL can turn the shifter on.
+    check(!getBool(proc, "pedalEnabled"), "PEDAL is off by default");
+    check(std::abs(getReal(proc, "pedalSemitones")) < 0.01f &&
+              std::abs(getReal(proc, "pedalMix") - 1.0f) < 0.01f &&
+              std::abs(getReal(proc, "pedalTonality") - 20000.0f) < 0.5f &&
+              getBool(proc, "pedalStep"),
+          "PEDAL defaults match PITCH (0 st, 100% mix, tonality off, STEP on)");
+    check(std::abs(getReal(proc, "pedalCc") - 4.0f) < 0.01f,
+          "PEDAL default CC is 4 (Foot Pedal)");
+    setNorm(proc, "pitchWindow", 1.0f / 3.0f);  // back to 30 ms
+    setNorm(proc, "pitchEnabled", 0.0f);
+    check(proc.getLatencySamples() == 0, "latency 0 with both PITCH and PEDAL off");
+    setNorm(proc, "pedalEnabled", 1.0f);
+    check(proc.getLatencySamples() == 768,
+          "PEDAL on keeps the shared 30 ms window latency (768 samples)");
+    setNorm(proc, "pedalEnabled", 0.0f);
+    check(proc.getLatencySamples() == 0, "latency returns to 0 again");
   }
 
   // ---- Pitch shifter: +12 semitones moves 440 Hz to 880 Hz ----------------
@@ -221,6 +240,75 @@ int main(int argc, char** argv) {
     const double m770 = magAt(outStep, sr, 440.0 * std::pow(2.0, 8.0 / 12.0));
     std::printf("  step on: |7st|=%.4f |8st|=%.4f\n", m749, m770);
     check(m770 > m749 * 3.0, "STEP on rounds +7.5 st to +8 st");
+  }
+
+  // ---- PEDAL: CC threshold, override and self-enabling shifter ------------
+  {
+    Pitch3000Processor proc;
+    proc.setPlayConfigDetails(2, 2, sr, block);
+    proc.prepareToPlay(sr, block);
+    setNorm(proc, "toneEqEnabled", 0.0f);
+    setNorm(proc, "gateEnabled", 0.0f);
+    setNorm(proc, "pitchEnabled", 0.0f);
+    setNorm(proc, "pitchWindow", 1.0f / 3.0f);  // 30 ms
+    setReal(proc, "pedalSemitones", 12.0f);
+    setNorm(proc, "pedalStep", 1.0f);
+    setNorm(proc, "pedalMix", 1.0f);
+    setNorm(proc, "pedalEnabled", 1.0f);
+
+    juce::AudioBuffer<float> one(2, block);
+    one.clear();
+    juce::MidiBuffer ccOn;
+    ccOn.addEvent(juce::MidiMessage::controllerEvent(1, 4, 127), 0);
+    proc.processBlock(one, ccOn);
+    check(proc.isPedalActive(), "CC 4 >= 64 makes PEDAL active");
+    const auto pedalOut = runSine(proc, sr, block, 440.0, 0.2, static_cast<int>(sr * 2.5),
+                                  static_cast<int>(sr * 1.2));
+    const double p440 = magAt(pedalOut, sr, 440.0);
+    const double p880 = magAt(pedalOut, sr, 880.0);
+    std::printf("  pedal: |440|=%.4f |880|=%.4f\n", p440, p880);
+    check(p880 > p440 * 3.0 && p880 > 0.02,
+          "PEDAL turns the shifter on and applies its own +12 st while PITCH is off");
+
+    juce::AudioBuffer<float> two(2, block);
+    two.clear();
+    juce::MidiBuffer ccOff;
+    ccOff.addEvent(juce::MidiMessage::controllerEvent(1, 4, 0), 0);
+    proc.processBlock(two, ccOff);
+    check(!proc.isPedalActive(), "CC 4 < 64 releases PEDAL");
+    setNorm(proc, "pitchEnabled", 1.0f);
+    setReal(proc, "pitchSemitones", 0.0f);
+    setNorm(proc, "pitchMix", 1.0f);
+    juce::AudioBuffer<float> three(2, block);
+    three.clear();
+    juce::MidiBuffer ccOnAgain;
+    ccOnAgain.addEvent(juce::MidiMessage::controllerEvent(1, 4, 100), 0);
+    proc.processBlock(three, ccOnAgain);
+    const auto overrideOut = runSine(proc, sr, block, 440.0, 0.2, static_cast<int>(sr * 2.5),
+                                     static_cast<int>(sr * 1.2));
+    check(magAt(overrideOut, sr, 880.0) > magAt(overrideOut, sr, 440.0) * 3.0,
+          "PEDAL settings replace PITCH settings while held");
+    juce::AudioBuffer<float> four(2, block);
+    four.clear();
+    juce::MidiBuffer ccOffAgain;
+    ccOffAgain.addEvent(juce::MidiMessage::controllerEvent(1, 4, 63), 0);
+    proc.processBlock(four, ccOffAgain);
+    const auto pitchOut = runSine(proc, sr, block, 440.0, 0.2, static_cast<int>(sr * 2.5),
+                                  static_cast<int>(sr * 1.2));
+    check(magAt(pitchOut, sr, 440.0) > magAt(pitchOut, sr, 880.0) * 3.0,
+          "below 64 the PITCH settings return");
+
+    // Learn captures the first CC message and stores it as pedalCc.
+    proc.armPedalCcLearn();
+    check(proc.isPedalCcLearnArmed(), "Learn arms pedal CC capture");
+    juce::AudioBuffer<float> five(2, block);
+    five.clear();
+    juce::MidiBuffer learnMidi;
+    learnMidi.addEvent(juce::MidiMessage::controllerEvent(1, 11, 80), 0);
+    proc.processBlock(five, learnMidi);
+    check(std::abs(getReal(proc, "pedalCc") - 11.0f) < 0.01f,
+          "Learn stores the first following CC as pedalCc");
+    check(!proc.isPedalCcLearnArmed(), "Learn disarms after capture");
   }
 
   // ---- Noise gate: closed on quiet input, open on loud input --------------
@@ -327,8 +415,10 @@ int main(int argc, char** argv) {
 
     check(proc.listPresets().size() == 1 && proc.listPresets()[0].name == "Default",
           "preset store lists built-in Default");
-    check(getBool(proc, "gateEnabled") && getBool(proc, "pitchEnabled"),
-          "Default preset has GATE and PITCH enabled with default settings");
+    check(getBool(proc, "gateEnabled") && getBool(proc, "pitchEnabled") &&
+              !getBool(proc, "pedalEnabled") &&
+              std::abs(getReal(proc, "pedalCc") - 4.0f) < 0.01f,
+          "Default preset has GATE/PITCH on and PEDAL off at CC 4");
     check(proc.activePresetId() == "default" && proc.activePresetName() == "Default",
           "starting preset is Default");
 
@@ -365,6 +455,22 @@ int main(int argc, char** argv) {
     const auto copyId = proc.activePresetId();
     check(copyId != savedId, "copy becomes the active preset");
     check(std::abs(getReal(proc, "pitchSemitones") - 7.0f) < 0.01f, "copy keeps current settings");
+
+    // PEDAL parameters round-trip through presets.
+    setNorm(proc, "pedalEnabled", 1.0f);
+    setReal(proc, "pedalSemitones", -5.0f);
+    setReal(proc, "pedalCc", 11.0f);
+    check(proc.savePresetAs("Pedal Test"), "save preset with PEDAL settings");
+    const auto pedalPresetId = proc.activePresetId();
+    setNorm(proc, "pedalEnabled", 0.0f);
+    setReal(proc, "pedalSemitones", 0.0f);
+    setReal(proc, "pedalCc", 4.0f);
+    check(proc.loadPreset(pedalPresetId) && getBool(proc, "pedalEnabled") &&
+              std::abs(getReal(proc, "pedalSemitones") - (-5.0f)) < 0.01f &&
+              std::abs(getReal(proc, "pedalCc") - 11.0f) < 0.01f,
+          "PEDAL parameters restored from a preset");
+    proc.removePreset(pedalPresetId);
+    proc.loadPreset("default");
 
     check(proc.renamePreset(copyId, "Solo"), "rename Preset 1 to Solo");
     check(proc.listPresets()[2].name == "Solo", "renamed preset appears in list");
@@ -422,6 +528,17 @@ int main(int argc, char** argv) {
       check(std::abs(proc.parameters.getRawParameterValue("pitchWindow")->load() - 1.0f) < 0.01f &&
                 proc.getLatencySamples() == 768,
             "v1 preset loads with the 30 ms window and 768-sample latency");
+      check(!getBool(proc, "pedalEnabled") &&
+                std::abs(getReal(proc, "pedalCc") - 4.0f) < 0.01f,
+            "v1 preset loads with PEDAL off at CC 4");
+    }
+
+    // v2 preset (pre-PEDAL) gains PEDAL defaults on read and stamps version 3.
+    {
+      const auto loaded = proc.presetStore.load("default");
+      check(static_cast<int>(loaded.getProperty("version", 0)) == PresetStore::kFormatVersion &&
+                loaded.getChildWithName(PresetStore::kParamsTag).hasProperty("pedalCc"),
+            "current preset format includes PEDAL parameters");
     }
 
     // v0.2.0 session state migration: pitchWindow normalized 0.5 meant old
@@ -444,6 +561,9 @@ int main(int argc, char** argv) {
       check(std::abs(oldRestored.parameters.getRawParameterValue("pitchWindow")->load() - 1.0f) < 0.01f &&
                 oldRestored.getLatencySamples() == 768,
             "v0.2.0 session state migrates pitchWindow 30 ms to the 4-way choice");
+      check(!getBool(oldRestored, "pedalEnabled") &&
+                std::abs(getReal(oldRestored, "pedalCc") - 4.0f) < 0.01f,
+            "pre-PEDAL session state restores PEDAL off at CC 4");
     }
 
     tempDir.deleteRecursively();

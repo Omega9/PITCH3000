@@ -4,10 +4,12 @@
 
 Мне нравится pitch shifter в плагине [TONE3000](https://www.tone3000.com), но я пока не смог найти в нём подходящий звук и не хватает гибкости. В других плагинах, где звук меня устраивает, мне не нравится pitch shifter. Решение было простым и очевидным, а за исполнение спасибо GigaChat Reason.
 
-![](screenshot_v0.2.webp)
+Я добавил PEDAL для создания всяких визгов и оставил TONE на случай, если с результатом работы плагина будет сложно совладать.
 
-> Минималистичный аудиоплагин с pitch shifter и noise gate (VST3, CLAP,
-Standalone) для гитарных трактов. Это входной каскад TONE3000 — noise gate,
+![](pitch3000-0.3.0-main.webp)
+
+> Минималистичный аудиоплагин с pitch shifter и noise gate (VST3, CLAP) для
+гитарных трактов. Это входной каскад TONE3000 — noise gate,
 полифонический pitch shifter и трёхполосный темброблок — из которого убраны
 обработка NAM/IR, каталог тонов и вся работа с сетью. Поставьте плагин перед
 другим гитарным плагином, чтобы транспонировать инструмент или сдвигать
@@ -24,8 +26,7 @@ cmake -B build -S minimal -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j 8
 ```
 
-Артефакты появляются в `build/PITCH3000_artefacts/Release/` (VST3, CLAP,
-Standalone).
+Артефакты появляются в `build/PITCH3000_artefacts/Release/` (VST3, CLAP).
 
 ## Лицензия
 

@@ -16,7 +16,7 @@ class Pitch3000Processor : public juce::AudioProcessor,
                            private juce::AudioProcessorValueTreeState::Listener {
 public:
   Pitch3000Processor();
-  ~Pitch3000Processor() override = default;
+  ~Pitch3000Processor() override;
 
   void prepareToPlay(double sampleRate, int samplesPerBlock) override;
   void releaseResources() override;
@@ -82,6 +82,16 @@ public:
 
   // Parameters offered on the MIDI mapping page, in display order.
   static const juce::StringArray& mappableParameterIds();
+  // Every parameter stored in presets (all sound params + pedalCc).
+  static const juce::StringArray& presetParameterIds();
+
+  // ---- PEDAL MIDI CC selection -------------------------------------------
+  void armPedalCcLearn() { pedalLearnArmed.store(true); }
+  void cancelPedalCcLearn() { pedalLearnArmed.store(false); }
+  bool isPedalCcLearnArmed() const { return pedalLearnArmed.load(); }
+  bool isPedalActive() const {
+    return pedalActive.load() && pPedalEnabled != nullptr && pPedalEnabled->load() >= 0.5f;
+  }
 
 private:
   void parameterChanged(const juce::String& parameterID, float newValue) override;
@@ -89,6 +99,18 @@ private:
   void updateEqCoefficients();
   bool applyPresetTree(const juce::ValueTree& tree);
   juce::ValueTree capturePresetTree() const;
+
+  // PEDAL block state (written by the audio thread from incoming CC events;
+  // read by the UI on the message thread).
+  std::atomic<bool> pedalHeld{false};        // last selected CC value >= 64
+  std::atomic<bool> pedalActive{false};      // pedalEnabled && pedalHeld
+  std::atomic<bool> pedalLearnArmed{false};
+  std::atomic<float>* pPedalEnabled = nullptr;
+  std::atomic<float>* pPedalSemitones = nullptr;
+  std::atomic<float>* pPedalStep = nullptr;
+  std::atomic<float>* pPedalTonality = nullptr;
+  std::atomic<float>* pPedalMix = nullptr;
+  std::atomic<float>* pPedalCc = nullptr;
 
   juce::String activePresetId_{PresetStore::kDefaultPresetId};
   juce::String activePresetName_{PresetStore::kDefaultPresetName};

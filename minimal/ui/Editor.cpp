@@ -22,16 +22,62 @@
 namespace {
 
 constexpr int kDesignW = 520;
-constexpr int kDesignH = 660;
-constexpr int kHeaderH = 56;
+constexpr int kDesignH = 772;
+constexpr int kHeaderH = 44;
 constexpr int kHintBarH = 24;
 constexpr int kCardW = kDesignW - 48;  // 24 px margins on both sides
 
-const juce::Rectangle<int> kGateCard{24, 68, kCardW, 164};
-const juce::Rectangle<int> kPitchCard{24, 244, kCardW, 236};
-const juce::Rectangle<int> kFooterCard{24, 492, kCardW, 144};
-const juce::Rectangle<int> kMidiCard{24, 68, kCardW, 296};
-const juce::Rectangle<int> kPresetCard{24, 68, kCardW, 430};
+const juce::Rectangle<int> kGateCard{24, 54, kCardW, 164};
+const juce::Rectangle<int> kPitchCard{24, 226, kCardW, 170};
+const juce::Rectangle<int> kPedalCard{24, 404, kCardW, 176};
+const juce::Rectangle<int> kFooterCard{24, 588, kCardW, 144};
+const juce::Rectangle<int> kMidiCard{24, 56, kCardW, 296};
+const juce::Rectangle<int> kPresetCard{24, 56, kCardW, 430};
+
+// Human-readable names for widely used MIDI CC numbers (the PEDAL picker
+// shows "CC <n> · <name>" for these and just "CC <n>" otherwise).
+const char* standardCcName(int cc) {
+  switch (cc) {
+    case 1: return "Modulation";
+    case 2: return "Breath";
+    case 4: return "Foot Pedal";
+    case 5: return "Portamento Time";
+    case 7: return "Volume";
+    case 10: return "Pan";
+    case 11: return "Expression";
+    case 64: return "Sustain";
+    case 65: return "Portamento";
+    case 66: return "Sostenuto";
+    case 67: return "Soft Pedal";
+    case 68: return "Legato";
+    case 71: return "Resonance";
+    case 74: return "Brightness";
+    case 91: return "Reverb";
+    case 93: return "Chorus";
+    case 120: return "All Sound Off";
+    case 121: return "Reset All Controllers";
+    case 123: return "All Notes Off";
+    default: return nullptr;
+  }
+}
+
+juce::String pedalCcLabel(int cc) {
+  const char* name = standardCcName(cc);
+  return name != nullptr ? "CC " + juce::String(cc) + " \xc2\xb7 " + name
+                         : "CC " + juce::String(cc);
+}
+
+void styleCcCombo(juce::ComboBox& box) {
+  namespace th = t3k::ui::theme;
+  box.setColour(juce::ComboBox::backgroundColourId, th::kSurfaceRaised);
+  box.setColour(juce::ComboBox::textColourId, th::kWhite);
+  box.setColour(juce::ComboBox::outlineColourId, th::kBorder);
+  box.setColour(juce::ComboBox::arrowColourId, th::kMuted);
+  box.setColour(juce::PopupMenu::backgroundColourId, th::kSurfaceRaised);
+  box.setColour(juce::PopupMenu::textColourId, th::kWhite);
+  box.setColour(juce::PopupMenu::highlightedBackgroundColourId, th::kHighlight);
+  box.setColour(juce::PopupMenu::highlightedTextColourId, th::kWhite);
+}
 
 using t3k::ui::ChromeIconButton;
 using t3k::ui::ChromeTextButton;
@@ -858,7 +904,7 @@ private:
 }  // namespace
 
 // ---------------------------------------------------------------------------
-// Root: vertical GATE / PITCH / footer layout in a 520x660 design box,
+// Root: vertical GATE / PITCH / PEDAL / TONE layout in a 520x772 design box,
 // scaled by the editor; a 24px hint strip runs along the bottom.
 // ---------------------------------------------------------------------------
 class Pitch3000Editor::Root : public juce::Component, private juce::Timer {
@@ -946,9 +992,9 @@ public:
     step_ = std::make_unique<p3k::ui::BoundToggle>(params->getParameter("pitchStep"), "STEP",
                                                    Key::pitchStep);
 
-    const int pitchBottom = 52 + Knob::heightFor(48);
-    semitones_->setBounds(28, 52, 130, Knob::heightFor(48));
-    step_->setTopLeftPosition(156, 64 + (36 - 20) / 2);
+    const int pitchBottom = 46 + Knob::heightFor(48);
+    semitones_->setBounds(28, 46, 130, Knob::heightFor(48));
+    step_->setTopLeftPosition(156, 56 + (36 - 20) / 2);
     tonality_->setBounds(208, pitchBottom - Knob::heightFor(36), 76, Knob::heightFor(36));
     buffer_->setBounds(294, pitchBottom - Knob::heightFor(36), 76, Knob::heightFor(36));
     mix_->setBounds(380, pitchBottom - Knob::heightFor(36), 76, Knob::heightFor(36));
@@ -977,8 +1023,83 @@ public:
     latency_.setFont(Fonts::mono(12.0f));
     latency_.setColour(juce::Label::textColourId, theme::kMuted);
     latency_.setJustificationType(juce::Justification::centredLeft);
-    latency_.setBounds(kPitchCard.getX() + 28, kPitchCard.getY() + 180, 300, 20);
+    latency_.setBounds(kPitchCard.getX() + 28, kPitchCard.getY() + 130, 300, 18);
     addAndMakeVisible(latency_);
+
+    // ---- PEDAL card -------------------------------------------------------
+    addAndMakeVisible(pedalDim_);
+    pedalDim_.setBounds(kPedalCard);
+    pedalSemitones_ = std::make_unique<p3k::ui::BoundKnob>(
+        params->getParameter("pedalSemitones"),
+        knobOptions("pedalSemitones", "Semitones", 48, Knob::Thumb::primary,
+                    Knob::Variant::bipolar, &scales::semitones(),
+                    pitchStepOn ? std::optional<int>(49) : std::nullopt, Key::pitch));
+    pedalTonality_ = std::make_unique<p3k::ui::BoundKnob>(
+        params->getParameter("pedalTonality"),
+        knobOptions("pedalTonality", "Tonality", 36, Knob::Thumb::secondary, Knob::Variant::full,
+                    &scales::tonalityHz(), std::nullopt, Key::pitchTonality));
+    pedalMix_ = std::make_unique<p3k::ui::BoundKnob>(
+        params->getParameter("pedalMix"),
+        knobOptions("pedalMix", "Mix", 36, Knob::Thumb::secondary, Knob::Variant::full,
+                    &scales::percent(), std::nullopt, Key::pitchMix));
+    pedalStep_ = std::make_unique<p3k::ui::BoundToggle>(params->getParameter("pedalStep"), "STEP",
+                                                        Key::pitchStep);
+    const int pedalBottom = 46 + Knob::heightFor(48);
+    pedalSemitones_->setBounds(28, 46, 130, Knob::heightFor(48));
+    pedalStep_->setTopLeftPosition(156, 56 + (36 - 20) / 2);
+    pedalTonality_->setBounds(208, pedalBottom - Knob::heightFor(36), 76, Knob::heightFor(36));
+    pedalMix_->setBounds(294, pedalBottom - Knob::heightFor(36), 76, Knob::heightFor(36));
+    pedalDim_.addAndMakeVisible(*pedalSemitones_);
+    pedalDim_.addAndMakeVisible(*pedalStep_);
+    pedalDim_.addAndMakeVisible(*pedalTonality_);
+    pedalDim_.addAndMakeVisible(*pedalMix_);
+    pedalSemitones_->setHelpText(
+        "Semitones: pitch shift used while the pedal is held, -24 to +24 semitones.");
+    pedalTonality_->setHelpText(
+        "Tonality: dry-bypass frequency above which the pedal shift stops (Off = pure shift).");
+    pedalMix_->setHelpText("Mix: dry/shifted blend used while the pedal is held.");
+    pedalStep_->setHelpText(
+        "STEP: whole-semitone transpose for the pedal. Off: smooth sweep like a whammy.");
+
+    pedalPower_ = std::make_unique<p3k::ui::BoundPowerButton>(
+        params->getParameter("pedalEnabled"), Icon::Power, ChromeIconButton::Tone::power,
+        Key::pitchPower);
+    pedalPower_->setHelpText(
+        "PEDAL Power: enable the pedal override. Held while the selected CC is 64 or higher.");
+    addAndMakeVisible(*pedalPower_);
+    pedalPower_->setBounds(kPedalCard.getRight() - 40, kPedalCard.getY() + 14, 20, 20);
+
+    for (int cc = 0; cc <= 127; ++cc) pedalCcBox_.addItem(pedalCcLabel(cc), cc + 1);
+    styleCcCombo(pedalCcBox_);
+    pedalCcBox_.setHelpText(
+        "Pedal CC: MIDI CC that switches between PITCH and PEDAL settings (>= 64 = PEDAL).");
+    pedalCcBox_.onChange = [this] {
+      const int id = pedalCcBox_.getSelectedId();
+      if (id <= 0) return;
+      if (auto* p = proc_.parameters.getParameter("pedalCc")) {
+        const float real = static_cast<float>(id - 1);
+        if (!juce::exactlyEqual(p->convertFrom0to1(p->getValue()), real))
+          p->setValueNotifyingHost(p->convertTo0to1(real));
+      }
+    };
+    addAndMakeVisible(pedalCcBox_);
+    pedalCcBox_.setBounds(kPedalCard.getX() + 28, kPedalCard.getY() + 138, 172, 26);
+
+    pedalLearn_ = std::make_unique<ChromeTextButton>("LEARN", Key::settings);
+    pedalLearn_->setHelpText(
+        "Learn: press, then move the pedal; the first CC message becomes the pedal CC.");
+    pedalLearn_->onClick = [this] {
+      if (proc_.isPedalCcLearnArmed())
+        proc_.cancelPedalCcLearn();
+      else
+        proc_.armPedalCcLearn();
+      updatePedalUi();
+    };
+    addAndMakeVisible(*pedalLearn_);
+    pedalLearn_->setBounds(kPedalCard.getX() + 210, kPedalCard.getY() + 138, 58, 26);
+
+    pedalStep_->valueChanged = [this](bool) { syncPedalStep(); };
+    syncPedalStep();
 
     // ---- Footer: Tone stack (centered) ------------------------------------
     addAndMakeVisible(toneDim_);
@@ -1012,15 +1133,17 @@ public:
     // Power switches dim and lock their controls while off.
     gatePower_->valueChanged = [this](bool on) { gateDim_.setOff(!on); };
     pitchPower_->valueChanged = [this](bool on) { pitchDim_.setOff(!on); };
+    pedalPower_->valueChanged = [this](bool on) { pedalDim_.setOff(!on); };
     tonePower_->valueChanged = [this](bool on) { toneDim_.setOff(!on); };
     gateDim_.setOff(!gatePower_->binding().boolValue(), false);
     pitchDim_.setOff(!pitchPower_->binding().boolValue(), false);
+    pedalDim_.setOff(!pedalPower_->binding().boolValue(), false);
     toneDim_.setOff(!tonePower_->binding().boolValue(), false);
 
     // ---- Header MIDI button + page ---------------------------------------
     midiButton_ = std::make_unique<ChromeTextButton>("MIDI", Key::settings);
     midiButton_->setHelpText("MIDI mapping: open the MIDI page to map CC or note controls.");
-    midiButton_->setTopLeftPosition(kDesignW - 20 - midiButton_->getWidth(), 18);
+    midiButton_->setTopLeftPosition(kDesignW - 20 - midiButton_->getWidth(), 10);
     midiButton_->onClick = [this] { toggleMidi(); };
     addAndMakeVisible(*midiButton_);
 
@@ -1037,10 +1160,10 @@ public:
       refreshPresetLabel();
     };
     addAndMakeVisible(*prevPreset_);
-    prevPreset_->setBounds(146, 17, 22, 22);
+    prevPreset_->setBounds(146, 11, 22, 22);
 
     nameButton_ = std::make_unique<PresetNameButton>();
-    nameButton_->setBounds(170, 16, 128, 24);
+    nameButton_->setBounds(170, 10, 128, 24);
     nameButton_->onClick = [this] { togglePresets(); };
     addAndMakeVisible(*nameButton_);
 
@@ -1052,21 +1175,21 @@ public:
       refreshPresetLabel();
     };
     addAndMakeVisible(*nextPreset_);
-    nextPreset_->setBounds(300, 17, 22, 22);
+    nextPreset_->setBounds(300, 11, 22, 22);
 
     savePreset_ = std::make_unique<IconButton>(Icon::Save, 22, 14);
     savePreset_->setTitle("Save preset");
     savePreset_->setHelpText("Save preset under a name.");
     savePreset_->onClick = [this] { openSaveDialog(); };
     addAndMakeVisible(*savePreset_);
-    savePreset_->setBounds(328, 17, 22, 22);
+    savePreset_->setBounds(328, 11, 22, 22);
 
     newPreset_ = std::make_unique<IconButton>(Icon::Plus, 22, 15);
     newPreset_->setTitle("New preset");
     newPreset_->setHelpText("New preset: save a copy under a new name.");
     newPreset_->onClick = [this] { openNewDialog(); };
     addAndMakeVisible(*newPreset_);
-    newPreset_->setBounds(354, 17, 22, 22);
+    newPreset_->setBounds(354, 11, 22, 22);
 
     presetPanel_ = std::make_unique<PresetPanel>(
         proc_, [this](const juce::String& id, const juce::String& currentName) {
@@ -1082,6 +1205,7 @@ public:
     startTimerHz(15);
     updateLatencyText();
     refreshPresetLabel();
+    updatePedalUi();
   }
 
   ~Root() override { stopTimer(); }
@@ -1101,16 +1225,23 @@ public:
     // Wordmark, version (left of the MIDI button), cards.
     g.setColour(theme::kWhite);
     g.setFont(Fonts::tracked(Fonts::mono(20.0f, true), 0.06f));
-    g.drawText("PITCH3000", 20, 14, 200, 28, juce::Justification::centredLeft, false);
+    g.drawText("PITCH3000", 20, 8, 200, 28, juce::Justification::centredLeft, false);
 
     const int midiX = midiButton_ != nullptr ? midiButton_->getX() : kDesignW - 20;
     g.setColour(theme::kSubtle);
     g.setFont(Fonts::mono(10.0f));
-    g.drawText(juce::String("v") + P3K_VERSION_STRING, midiX - 10 - 60, 18, 60, 20,
+    g.drawText(juce::String("v") + P3K_VERSION_STRING, midiX - 10 - 60, 12, 60, 20,
                juce::Justification::centredRight, false);
 
     drawCard(g, kGateCard, "GATE", {kGateCard.getX() + 20, kGateCard.getY() + 14});
     drawCard(g, kPitchCard, "PITCH", {kPitchCard.getX() + 20, kPitchCard.getY() + 14});
+    drawCard(g, kPedalCard, "PEDAL", {kPedalCard.getX() + 20, kPedalCard.getY() + 14});
+    if (proc_.isPedalActive()) {
+      paint::border(g, kPedalCard.toFloat(), theme::kPanelCorner, theme::kBrandYellow, 2.0f);
+      g.setColour(theme::kBrandYellow);
+      g.fillEllipse(static_cast<float>(kPedalCard.getX() + 76),
+                    static_cast<float>(kPedalCard.getY() + 21), 7.0f, 7.0f);
+    }
     drawCard(g, kFooterCard, "TONE", {kFooterCard.getX() + 20, kFooterCard.getY() + 14});
 
     // Hint strip along the bottom (same treatment as TONE3000's HintBar).
@@ -1145,6 +1276,36 @@ private:
         if (!juce::exactlyEqual(real, rounded))
           semitones_->binding().set((rounded + 24.0f) / 48.0f);
       }
+    }
+  }
+
+  void syncPedalStep() {
+    if (pedalSemitones_ == nullptr || pedalStep_ == nullptr) return;
+    const bool on = pedalStep_->binding().boolValue();
+    pedalSemitones_->setSteps(on ? std::optional<int>(49) : std::nullopt);
+    if (on) {
+      if (auto* p = proc_.parameters.getParameter("pedalSemitones")) {
+        const float real = p->convertFrom0to1(p->getValue());
+        const float rounded = std::round(real);
+        if (!juce::exactlyEqual(real, rounded))
+          pedalSemitones_->binding().set((rounded + 24.0f) / 48.0f);
+      }
+    }
+  }
+
+  void updatePedalUi() {
+    if (auto* p = proc_.parameters.getRawParameterValue("pedalCc")) {
+      const int cc = juce::jlimit(0, 127, juce::roundToInt(p->load()));
+      if (pedalCcBox_.getSelectedId() != cc + 1)
+        pedalCcBox_.setSelectedId(cc + 1, juce::dontSendNotification);
+    }
+    const bool learning = proc_.isPedalCcLearnArmed();
+    if (pedalLearn_ != nullptr) pedalLearn_->setArmed(learning);
+    const bool active = proc_.isPedalActive();
+    if (active != lastPedalActive_ || learning != lastPedalLearn_) {
+      lastPedalActive_ = active;
+      lastPedalLearn_ = learning;
+      repaint(kPedalCard.expanded(2));
     }
   }
 
@@ -1225,7 +1386,11 @@ private:
   }
 
   void updateLatencyText() {
-    const bool enabled = proc_.parameters.getRawParameterValue("pitchEnabled")->load() >= 0.5f;
+    const bool pitchEnabled =
+        proc_.parameters.getRawParameterValue("pitchEnabled")->load() >= 0.5f;
+    const bool pedalEnabled =
+        proc_.parameters.getRawParameterValue("pedalEnabled")->load() >= 0.5f;
+    const bool enabled = pitchEnabled || pedalEnabled;
     const int index = static_cast<int>(
         std::lround(proc_.parameters.getRawParameterValue("pitchWindow")->load()));
     const double ms = enabled ? PitchShift::latencyMs(PitchShift::windowFromIndex(index)) : 0.0;
@@ -1259,6 +1424,7 @@ private:
 
   void timerCallback() override {
     updateLatencyText();
+    updatePedalUi();
     updateHoverHint();
     refreshPresetLabel();
   }
@@ -1267,11 +1433,14 @@ private:
 
   std::unique_ptr<p3k::ui::BoundKnob> threshold_, release_, hold_, range_;
   std::unique_ptr<p3k::ui::BoundKnob> semitones_, tonality_, buffer_, mix_;
+  std::unique_ptr<p3k::ui::BoundKnob> pedalSemitones_, pedalTonality_, pedalMix_;
   std::unique_ptr<p3k::ui::BoundKnob> bass_, middle_, treble_;
-  std::unique_ptr<p3k::ui::BoundPowerButton> gatePower_, pitchPower_, tonePower_;
-  std::unique_ptr<p3k::ui::BoundToggle> step_;
-  std::unique_ptr<ChromeTextButton> midiButton_;
-  DimGroup gateDim_, pitchDim_, toneDim_;
+  std::unique_ptr<p3k::ui::BoundPowerButton> gatePower_, pitchPower_, pedalPower_, tonePower_;
+  std::unique_ptr<p3k::ui::BoundToggle> step_, pedalStep_;
+  std::unique_ptr<ChromeTextButton> midiButton_, pedalLearn_;
+  DimGroup gateDim_, pitchDim_, pedalDim_, toneDim_;
+  juce::ComboBox pedalCcBox_;
+  bool lastPedalActive_ = false, lastPedalLearn_ = false;
   juce::Label latency_;
   std::unique_ptr<MidiPanel> midiPanel_;
   std::unique_ptr<IconButton> prevPreset_, nextPreset_, savePreset_, newPreset_;

@@ -7,6 +7,8 @@
 #include "Editor.h"
 
 namespace {
+constexpr int kStateVersion = 3;
+
 float clampBelowNyquist(double sampleRate, float frequency) {
   return juce::jmin(frequency, static_cast<float>(sampleRate * 0.49));
 }
@@ -33,12 +35,22 @@ Pitch3000Processor::Pitch3000Processor()
   pPitchTonality = parameters.getRawParameterValue("pitchTonality");
   pPitchWindow = parameters.getRawParameterValue("pitchWindow");
   pPitchMix = parameters.getRawParameterValue("pitchMix");
+  pPedalEnabled = parameters.getRawParameterValue("pedalEnabled");
+  pPedalSemitones = parameters.getRawParameterValue("pedalSemitones");
+  pPedalStep = parameters.getRawParameterValue("pedalStep");
+  pPedalTonality = parameters.getRawParameterValue("pedalTonality");
+  pPedalMix = parameters.getRawParameterValue("pedalMix");
+  pPedalCc = parameters.getRawParameterValue("pedalCc");
 
-  for (const auto& id : mappableParameterIds()) parameters.addParameterListener(id, this);
+  for (const auto& id : presetParameterIds()) parameters.addParameterListener(id, this);
 
   midiMapper.onChanged = [this] { midiMapBroadcaster.sendChangeMessage(); };
   midiMapper.onProgramChange = [this](int program) { loadPresetAtIndex(program); };
   midiMapper.onPresetStep = [this](int delta) { stepPreset(delta); };
+}
+
+Pitch3000Processor::~Pitch3000Processor() {
+  for (const auto& id : presetParameterIds()) parameters.removeParameterListener(id, this);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout Pitch3000Processor::createParameterLayout() {
@@ -113,6 +125,31 @@ juce::AudioProcessorValueTreeState::ParameterLayout Pitch3000Processor::createPa
       juce::AudioParameterChoiceAttributes().withAutomatable(false)));
   layout.add(normParam("pitchMix", 44, 1.0f));
 
+  // PEDAL block: optional expression pedal override with its own pitch
+  // settings, active while the selected CC is >= 64. It shares the Buffer
+  // window with PITCH (no Buffer control in PEDAL).
+  layout.add(std::make_unique<juce::AudioParameterBool>(
+      juce::ParameterID{"pedalEnabled", 45}, "pedalEnabled", false));
+  layout.add(std::make_unique<juce::AudioParameterFloat>(
+      juce::ParameterID{"pedalSemitones", 46}, "pedalSemitones",
+      static_cast<float>(-PitchShift::kSemitoneRange), static_cast<float>(PitchShift::kSemitoneRange),
+      0.0f));
+  layout.add(std::make_unique<juce::AudioParameterBool>(
+      juce::ParameterID{"pedalStep", 47}, "pedalStep", true));
+  layout.add(std::make_unique<juce::AudioParameterFloat>(
+      juce::ParameterID{"pedalTonality", 48}, "pedalTonality",
+      juce::NormalisableRange<float>(
+          PitchShift::kTonalityMinHz, PitchShift::kTonalityOffHz,
+          [](float start, float end, float norm) { return start * std::pow(end / start, norm); },
+          [](float start, float end, float hz) {
+            return std::log(hz / start) / std::log(end / start);
+          }),
+      PitchShift::kTonalityOffHz, wholeUnitText("Hz")));
+  layout.add(normParam("pedalMix", 49, 1.0f));
+  layout.add(std::make_unique<juce::AudioParameterInt>(
+      juce::ParameterID{"pedalCc", 50}, "pedalCc", 0, 127, 4,
+      juce::AudioParameterIntAttributes().withAutomatable(false)));
+
   return layout;
 }
 
@@ -122,6 +159,16 @@ const juce::StringArray& Pitch3000Processor::mappableParameterIds() {
       "pitchEnabled",    "pitchSemitones", "pitchStep",  "pitchTonality", "pitchWindow",
       "pitchMix",        "toneEqEnabled", "toneBass",    "toneMid",       "toneTreble",
   };
+  return ids;
+}
+
+const juce::StringArray& Pitch3000Processor::presetParameterIds() {
+  static const juce::StringArray ids = [] {
+    juce::StringArray result = mappableParameterIds();
+    result.addArray({"pedalEnabled", "pedalSemitones", "pedalStep", "pedalTonality",
+                     "pedalMix", "pedalCc"});
+    return result;
+  }();
   return ids;
 }
 
@@ -164,6 +211,8 @@ void Pitch3000Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   gateWasEnabled = false;
   toneEqWasEnabled = false;
   inputGate.reset();
+  pedalHeld.store(false);
+  pedalActive.store(false);
 }
 
 void Pitch3000Processor::releaseResources() {
@@ -176,8 +225,13 @@ void Pitch3000Processor::releaseResources() {
 
 void Pitch3000Processor::updateLatency() {
   int latency = 0;
-  if (pPitchEnabled != nullptr && pPitchWindow != nullptr && hostSampleRate > 0.0 &&
-      pPitchEnabled->load() >= 0.5f) {
+  // PEDAL shares PITCH's Buffer window and may enable the shifter itself, so
+  // the reported latency stays constant while either block is enabled (no
+  // host-compensation jump when the pedal is pressed).
+  const bool shifterPotentiallyOn =
+      (pPitchEnabled != nullptr && pPitchEnabled->load() >= 0.5f) ||
+      (pPedalEnabled != nullptr && pPedalEnabled->load() >= 0.5f);
+  if (pPitchWindow != nullptr && hostSampleRate > 0.0 && shifterPotentiallyOn) {
     const int index = static_cast<int>(std::lround(pPitchWindow->load()));
     latency = PitchShift::latencySamples(PitchShift::windowFromIndex(index), hostSampleRate);
   }
@@ -185,9 +239,13 @@ void Pitch3000Processor::updateLatency() {
 }
 
 void Pitch3000Processor::parameterChanged(const juce::String& parameterID, float) {
-  if (parameterID == "pitchEnabled" || parameterID == "pitchWindow") updateLatency();
+  if (parameterID == "pitchEnabled" || parameterID == "pitchWindow" ||
+      parameterID == "pedalEnabled")
+    updateLatency();
   if (!applyingPreset.load()) presetDirty.store(true);
 }
+
+
 
 void Pitch3000Processor::updateEqCoefficients() {
   const double rate = hostSampleRate;
@@ -207,6 +265,29 @@ void Pitch3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
   juce::ScopedNoDenormals noDenormals;
   midiMapper.processMidi(midi);
 
+  // PEDAL block: watch the selected CC (value >= 64 holds the pedal down),
+  // and capture the first incoming CC while Learn is armed.
+  const int selectedCc = pPedalCc != nullptr ? static_cast<int>(std::lround(pPedalCc->load())) : 4;
+  for (const auto metadata : midi) {
+    const auto msg = metadata.getMessage();
+    if (!msg.isController()) continue;
+    if (pedalLearnArmed.load()) {
+      if (!pedalLearnArmed.exchange(false)) break;
+      if (auto* p = parameters.getParameter("pedalCc")) {
+        const float real = static_cast<float>(juce::jlimit(0, 127, msg.getControllerNumber()));
+        p->setValueNotifyingHost(p->convertTo0to1(real));
+      }
+      break;
+    }
+    if (msg.getControllerNumber() == selectedCc) {
+      pedalHeld.store(msg.getControllerValue() >= 64);
+      break;
+    }
+  }
+  const bool pedalEnabled = pPedalEnabled != nullptr && pPedalEnabled->load() >= 0.5f;
+  const bool usingPedal = pedalEnabled && pedalHeld.load();
+  pedalActive.store(usingPedal);
+
   const int numChannels = juce::jmin(2, buffer.getNumChannels());
   const int numSamples = buffer.getNumSamples();
   if (numChannels <= 0 || numSamples <= 0) return;
@@ -223,17 +304,20 @@ void Pitch3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
   }
   gateWasEnabled = gateEnabled;
 
-  // Pitch shift (after the gate, so it works on real transients).
-  const bool pitchEnabled = pPitchEnabled->load() >= 0.5f;
+  // Pitch shift (after the gate, so it works on real transients). While the
+  // PEDAL is held, its settings replace PITCH's and it enables the shifter
+  // even when PITCH itself is off; Buffer always comes from PITCH.
   PitchShift::Params pp;
-  const float semitones = pPitchSemitones->load();
-  pp.semitones = pPitchStep->load() >= 0.5f ? std::round(semitones) : semitones;
-  const float tonalityHz = pPitchTonality->load();
+  const bool pitchEnabled = pPitchEnabled->load() >= 0.5f;
+  const float semitones = usingPedal ? pPedalSemitones->load() : pPitchSemitones->load();
+  const bool stepEnabled = usingPedal ? pPedalStep->load() >= 0.5f : pPitchStep->load() >= 0.5f;
+  pp.semitones = stepEnabled ? std::round(semitones) : semitones;
+  const float tonalityHz = usingPedal ? pPedalTonality->load() : pPitchTonality->load();
   pp.tonalityHz = tonalityHz < PitchShift::kTonalityOffHz ? tonalityHz : 0.0f;
   const int windowIndex = static_cast<int>(std::lround(pPitchWindow->load()));
   pp.window = PitchShift::windowFromIndex(windowIndex);
-  pp.mix = pPitchMix->load();
-  pitchShift.setEnabled(pitchEnabled);
+  pp.mix = usingPedal ? pPedalMix->load() : pPitchMix->load();
+  pitchShift.setEnabled(pitchEnabled || usingPedal);
   if (pitchShift.isRunning()) {
     pitchShift.setParams(pp);
     pitchShift.process(buffer);
@@ -279,7 +363,7 @@ juce::AudioProcessorEditor* Pitch3000Processor::createEditor() { return new Pitc
 
 void Pitch3000Processor::getStateInformation(juce::MemoryBlock& destData) {
   juce::ValueTree root("PITCH3000_STATE");
-  root.setProperty("stateVersion", 2, nullptr);
+  root.setProperty("stateVersion", 3, nullptr);
   root.setProperty("presetId", activePresetId_, nullptr);
   root.setProperty("presetName", activePresetName_, nullptr);
   root.appendChild(parameters.copyState(), nullptr);
@@ -302,12 +386,25 @@ void Pitch3000Processor::setStateInformation(const void* data, int sizeInBytes) 
     // (0=10, 1=20, 2=30, 3=40, 4=60 ms); remap its normalised value to the
     // 4-way choice (0=20, 1=30, 2=40, 3=60 ms).
     const int stateVersion = static_cast<int>(root.getProperty("stateVersion", 1));
-    if (stateVersion < 2 && paramState.hasProperty("pitchWindow")) {
+    if (stateVersion < kStateVersion) {
       paramState = paramState.createCopy();
-      const float oldNorm = static_cast<float>(static_cast<double>(paramState.getProperty("pitchWindow")));
-      const int oldIndex = juce::roundToInt(oldNorm * 4.0f);  // 5 choices -> 0..4
-      const int newIndex = juce::jlimit(0, 3, oldIndex - 1);
-      paramState.setProperty("pitchWindow", static_cast<double>(newIndex / 3.0f), nullptr);
+      if (stateVersion < 2 && paramState.hasProperty("pitchWindow")) {
+        const float oldNorm =
+            static_cast<float>(static_cast<double>(paramState.getProperty("pitchWindow")));
+        const int oldIndex = juce::roundToInt(oldNorm * 4.0f);  // 5 choices -> 0..4
+        const int newIndex = juce::jlimit(0, 3, oldIndex - 1);
+        paramState.setProperty("pitchWindow", static_cast<double>(newIndex / 3.0f), nullptr);
+      }
+      if (stateVersion < 3) {
+        // Session states written before PEDAL existed start with the block
+        // off and CC 4 (Foot Pedal).
+        for (const char* id : {"pedalEnabled", "pedalSemitones", "pedalStep", "pedalTonality",
+                               "pedalMix", "pedalCc"}) {
+          if (paramState.hasProperty(id)) continue;
+          if (auto* p = parameters.getParameter(id))
+            paramState.setProperty(id, static_cast<double>(p->getDefaultValue()), nullptr);
+        }
+      }
     }
     parameters.replaceState(paramState);
   }
@@ -330,6 +427,9 @@ void Pitch3000Processor::setStateInformation(const void* data, int sizeInBytes) 
   if (activePresetName_.isEmpty()) activePresetName_ = PresetStore::kDefaultPresetName;
   presetDirty.store(false);
   applyingPreset.store(false);
+  pedalHeld.store(false);
+  pedalActive.store(false);
+  pedalLearnArmed.store(false);
 
   updateLatency();
   presetsChanged.sendChangeMessage();
@@ -341,7 +441,7 @@ void Pitch3000Processor::setStateInformation(const void* data, int sizeInBytes) 
 juce::ValueTree Pitch3000Processor::capturePresetTree() const {
   auto tree = PresetStore::emptyPreset({}, {});
   auto params = tree.getChildWithName(PresetStore::kParamsTag);
-  for (const auto& id : mappableParameterIds()) {
+  for (const auto& id : presetParameterIds()) {
     if (auto* p = parameters.getParameter(id))
       params.setProperty(id, static_cast<double>(p->convertFrom0to1(p->getValue())), nullptr);
   }
@@ -351,18 +451,21 @@ juce::ValueTree Pitch3000Processor::capturePresetTree() const {
 bool Pitch3000Processor::applyPresetTree(const juce::ValueTree& tree) {
   if (!tree.isValid() || !tree.hasType(PresetStore::kPresetTag)) return false;
   auto migrated = tree;
-  PresetStore::migratePitchWindow(migrated);
+  PresetStore::migratePreset(migrated);
   const auto params = migrated.getChildWithName(PresetStore::kParamsTag);
   if (!params.isValid()) return false;
 
   applyingPreset.store(true);
-  for (const auto& id : mappableParameterIds()) {
+  for (const auto& id : presetParameterIds()) {
     if (!params.hasProperty(id)) continue;
     auto* p = parameters.getParameter(id);
     if (p == nullptr) continue;
     const auto real = static_cast<float>(static_cast<double>(params.getProperty(id)));
     p->setValueNotifyingHost(p->convertTo0to1(real));
   }
+  pedalHeld.store(false);
+  pedalActive.store(false);
+  pedalLearnArmed.store(false);
   updateLatency();
   applyingPreset.store(false);
   presetDirty.store(false);

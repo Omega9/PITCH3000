@@ -24,10 +24,20 @@ bool isReservedDeviceName(const juce::String& name) {
 
 PresetStore::PresetStore(const juce::File& baseDir) {
   dir_ = baseDir;
-  if (dir_ == juce::File())
-    dir_ = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-               .getChildFile("PITCH3000")
-               .getChildFile("Presets");
+  if (dir_ == juce::File()) {
+    // JUCE's per-user application data folder:
+    //   Linux:   ~/.config (or $XDG_CONFIG_HOME)
+    //   macOS:   ~/Library/Application Support
+    //   Windows: %APPDATA% (Roaming)
+    const auto appData = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
+    dir_ = appData.getChildFile("Omega9").getChildFile("PITCH3000").getChildFile("Presets");
+    // One-time migration from the old PITCH3000/Presets location.
+    const auto oldDir = appData.getChildFile("PITCH3000").getChildFile("Presets");
+    if (!dir_.exists() && oldDir.isDirectory()) {
+      dir_.getParentDirectory().createDirectory();
+      if (!oldDir.moveFileTo(dir_)) oldDir.copyDirectoryTo(dir_);
+    }
+  }
 }
 
 juce::ValueTree PresetStore::emptyPreset(const juce::String& id, const juce::String& name) {
@@ -39,16 +49,29 @@ juce::ValueTree PresetStore::emptyPreset(const juce::String& id, const juce::Str
   return tree;
 }
 
-bool PresetStore::migratePitchWindow(juce::ValueTree& preset) {
+bool PresetStore::migratePreset(juce::ValueTree& preset) {
   if (!preset.isValid() || !preset.hasType(kPresetTag)) return false;
   const int version = static_cast<int>(preset.getProperty("version", 1));
   if (version >= kFormatVersion) return false;
   auto params = preset.getChildWithName(kParamsTag);
-  if (params.isValid() && params.hasProperty("pitchWindow")) {
-    const int oldIndex = juce::roundToInt(static_cast<double>(params.getProperty("pitchWindow")));
-    // 10 ms and 20 ms both land on the first surviving window (20 ms);
-    // 30/40/60 ms shift down by one.
-    params.setProperty("pitchWindow", static_cast<double>(juce::jlimit(0, 3, oldIndex - 1)), nullptr);
+  if (params.isValid()) {
+    if (version < 2 && params.hasProperty("pitchWindow")) {
+      const int oldIndex = juce::roundToInt(static_cast<double>(params.getProperty("pitchWindow")));
+      // 10 ms and 20 ms both land on the first surviving window (20 ms);
+      // 30/40/60 ms shift down by one.
+      params.setProperty("pitchWindow", static_cast<double>(juce::jlimit(0, 3, oldIndex - 1)), nullptr);
+    }
+    if (version < 3) {
+      const auto ensure = [&](const char* id, double v) {
+        if (!params.hasProperty(id)) params.setProperty(id, v, nullptr);
+      };
+      ensure("pedalEnabled", 0.0);
+      ensure("pedalSemitones", 0.0);
+      ensure("pedalStep", 1.0);
+      ensure("pedalTonality", 20000.0);
+      ensure("pedalMix", 1.0);
+      ensure("pedalCc", 4.0);
+    }
   }
   preset.setProperty("version", kFormatVersion, nullptr);
   return true;
@@ -74,6 +97,13 @@ juce::ValueTree PresetStore::makeDefaultPreset() {
   set("pitchTonality", 20000.0);  // top = Off (pure shift)
   set("pitchWindow", 1.0);        // index 1 = 30 ms
   set("pitchMix", 1.0);
+  // PEDAL block: off by default, its own pitch settings, CC 4 (Foot Pedal).
+  set("pedalEnabled", 0.0);
+  set("pedalSemitones", 0.0);
+  set("pedalStep", 1.0);
+  set("pedalTonality", 20000.0);
+  set("pedalMix", 1.0);
+  set("pedalCc", 4.0);
   return tree;
 }
 
@@ -120,7 +150,7 @@ juce::ValueTree PresetStore::readPresetFile(const juce::File& file) {
   auto tree = juce::ValueTree::fromXml(*xml);
   if (!tree.hasType(kPresetTag)) return {};
   if (!tree.getChildWithName(kParamsTag).isValid()) return {};
-  migratePitchWindow(tree);
+  migratePreset(tree);
   return tree;
 }
 
