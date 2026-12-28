@@ -44,8 +44,6 @@ juce::ValueTree PresetStore::makeDefaultPreset() {
   auto params = tree.getChildWithName(kParamsTag);
   const auto set = [&](const char* id, double v) { params.setProperty(id, v, nullptr); };
   // Real (denormalised) units, matching TONE3000 parameter ranges.
-  set("inputLevel", 0.5);       // 0 dB
-  set("outputLevel", 0.5);      // 0 dB
   set("toneBass", 5.0);         // flat
   set("toneMid", 5.0);
   set("toneTreble", 5.0);
@@ -59,7 +57,7 @@ juce::ValueTree PresetStore::makeDefaultPreset() {
   set("pitchSemitones", 0.0);
   set("pitchStep", 1.0);
   set("pitchTonality", 20000.0);  // top = Off (pure shift)
-  set("pitchWindow", 2.0);        // index 2 = 30 ms
+  set("pitchWindow", 1.0);        // index 1 = 30 ms
   set("pitchMix", 1.0);
   return tree;
 }

@@ -11,7 +11,6 @@
 #include "BoundControls.h"
 #include "DimGroup.h"
 #include "IconButton.h"
-#include "MinimalScales.h"
 #include "Pitch3000Processor.h"
 #include "TextField.h"
 #include "core/Fonts.h"
@@ -71,8 +70,6 @@ const MidiTargetInfo kMidiTargets[] = {
     {"toneBass", "Bass", "Tone stack"},
     {"toneMid", "Middle", "Tone stack"},
     {"toneTreble", "Treble", "Tone stack"},
-    {"inputLevel", "Input", "Gain"},
-    {"outputLevel", "Output", "Gain"},
     {"presetPrevious", "Previous preset", "Presets"},
     {"presetNext", "Next preset", "Presets"},
 };
@@ -940,7 +937,7 @@ public:
     buffer_ = std::make_unique<p3k::ui::BoundKnob>(
         params->getParameter("pitchWindow"),
         knobOptions("pitchWindow", "Buffer", 36, Knob::Thumb::secondary, Knob::Variant::full,
-                    &p3k::ui::scales::bufferMs(), 5, Key::pitchWindow));
+                    &scales::bufferMs(), 4, Key::pitchWindow));
     mix_ = std::make_unique<p3k::ui::BoundKnob>(
         params->getParameter("pitchMix"),
         knobOptions("pitchMix", "Mix", 36, Knob::Thumb::secondary, Knob::Variant::full,
@@ -981,21 +978,7 @@ public:
     latency_.setBounds(kPitchCard.getX() + 28, kPitchCard.getY() + 180, 300, 20);
     addAndMakeVisible(latency_);
 
-    // ---- Footer: Input | Tone stack | Output ------------------------------
-    input_ = std::make_unique<p3k::ui::BoundKnob>(
-        params->getParameter("inputLevel"),
-        knobOptions("inputLevel", "Input", 48, Knob::Thumb::primary, Knob::Variant::bipolar,
-                    &scales::gainDb(), std::nullopt, Key::inputLevel));
-    output_ = std::make_unique<p3k::ui::BoundKnob>(
-        params->getParameter("outputLevel"),
-        knobOptions("outputLevel", "Output", 48, Knob::Thumb::primary, Knob::Variant::bipolar,
-                    &scales::gainDb(), std::nullopt, Key::outputLevel));
-    input_->setBounds(kFooterCard.getX() + 22, kFooterCard.getY() + 44, 120, Knob::heightFor(48));
-    output_->setBounds(kFooterCard.getRight() - 142, kFooterCard.getY() + 44, 120,
-                       Knob::heightFor(48));
-    addAndMakeVisible(*input_);
-    addAndMakeVisible(*output_);
-
+    // ---- Footer: Tone stack (centered) ------------------------------------
     addAndMakeVisible(toneDim_);
     toneDim_.setBounds(kFooterCard);
     bass_ = std::make_unique<p3k::ui::BoundKnob>(
@@ -1010,9 +993,9 @@ public:
         params->getParameter("toneTreble"),
         knobOptions("toneTreble", "Treble", 48, Knob::Thumb::primary, Knob::Variant::full,
                     &scales::tone(), std::nullopt, Key::toneTreble));
-    bass_->setBounds(156, 44, 96, Knob::heightFor(48));
-    middle_->setBounds(258, 44, 96, Knob::heightFor(48));
-    treble_->setBounds(360, 44, 96, Knob::heightFor(48));
+    bass_->setBounds(150, 44, 96, Knob::heightFor(48));
+    middle_->setBounds(268, 44, 96, Knob::heightFor(48));
+    treble_->setBounds(386, 44, 96, Knob::heightFor(48));
     toneDim_.addAndMakeVisible(*bass_);
     toneDim_.addAndMakeVisible(*middle_);
     toneDim_.addAndMakeVisible(*treble_);
@@ -1021,7 +1004,7 @@ public:
         params->getParameter("toneEqEnabled"), Icon::Power, ChromeIconButton::Tone::power,
         Key::tonePower);
     addAndMakeVisible(*tonePower_);
-    tonePower_->setBounds(kFooterCard.getX() + 156, kFooterCard.getY() + 14, 20, 20);
+    tonePower_->setBounds(kFooterCard.getX() + 284, kFooterCard.getY() + 14, 20, 20);
 
     // Power switches dim and lock their controls while off.
     gatePower_->valueChanged = [this](bool on) { gateDim_.setOff(!on); };
@@ -1125,7 +1108,7 @@ public:
 
     drawCard(g, kGateCard, "GATE", {kGateCard.getX() + 20, kGateCard.getY() + 14});
     drawCard(g, kPitchCard, "PITCH", {kPitchCard.getX() + 20, kPitchCard.getY() + 14});
-    drawCard(g, kFooterCard, "TONE", {kFooterCard.getX() + 184, kFooterCard.getY() + 14});
+    drawCard(g, kFooterCard, "TONE", {kFooterCard.getX() + 312, kFooterCard.getY() + 14});
 
     // Hint strip along the bottom (same treatment as TONE3000's HintBar).
     const juce::Rectangle<int> hintArea(0, kDesignH - kHintBarH, kDesignW, kHintBarH);
@@ -1283,7 +1266,7 @@ private:
 
   std::unique_ptr<p3k::ui::BoundKnob> threshold_, release_, hold_, range_;
   std::unique_ptr<p3k::ui::BoundKnob> semitones_, tonality_, buffer_, mix_;
-  std::unique_ptr<p3k::ui::BoundKnob> input_, bass_, middle_, treble_, output_;
+  std::unique_ptr<p3k::ui::BoundKnob> bass_, middle_, treble_;
   std::unique_ptr<p3k::ui::BoundPowerButton> gatePower_, pitchPower_, tonePower_;
   std::unique_ptr<p3k::ui::BoundToggle> step_;
   std::unique_ptr<ChromeTextButton> midiButton_;

@@ -161,13 +161,12 @@ int main(int argc, char** argv) {
           "fresh instance starts on the Default preset");
 
     auto* win = dynamic_cast<juce::AudioParameterChoice*>(proc.parameters.getParameter("pitchWindow"));
-    check(win != nullptr && win->choices.size() == 5, "pitchWindow exposes five choices");
+    check(win != nullptr && win->choices.size() == 4, "pitchWindow exposes four choices");
     if (win != nullptr) {
-      check(win->choices[0] == "10 ms" && win->choices[1] == "20 ms" &&
-                win->choices[2] == "30 ms" && win->choices[3] == "40 ms" &&
-                win->choices[4] == "60 ms",
-            "window choices are 10/20/30/40/60 ms");
-      check(win->getIndex() == 2, "default window is 30 ms");
+      check(win->choices[0] == "20 ms" && win->choices[1] == "30 ms" &&
+                win->choices[2] == "40 ms" && win->choices[3] == "60 ms",
+            "window choices are 20/30/40/60 ms (10 ms removed)");
+      check(win->getIndex() == 1, "default window is 30 ms");
     }
 
     setNorm(proc, "pitchEnabled", 0.0f);
@@ -175,11 +174,9 @@ int main(int argc, char** argv) {
     setNorm(proc, "pitchEnabled", 1.0f);
     check(proc.getLatencySamples() == 768, "pitch on at 30 ms reports 768 samples (16 ms)");
     setNorm(proc, "pitchWindow", 0.0f);
-    check(proc.getLatencySamples() == 288, "10 ms window reports 288 samples (6 ms)");
-    setNorm(proc, "pitchWindow", 0.25f);
-    std::printf("  window norm=0.25 -> latency=%d index=%d\n", proc.getLatencySamples(),
-                static_cast<int>(std::lround(proc.parameters.getRawParameterValue("pitchWindow")->load())));
     check(proc.getLatencySamples() == 528, "20 ms window reports 528 samples (11 ms)");
+    setNorm(proc, "pitchWindow", 1.0f);
+    check(proc.getLatencySamples() == 1488, "60 ms window reports 1488 samples (31 ms)");
     setNorm(proc, "pitchEnabled", 0.0f);
     check(proc.getLatencySamples() == 0, "latency returns to 0 when pitch is off");
 
@@ -191,8 +188,9 @@ int main(int argc, char** argv) {
     check(getReal(proc, "toneBass") == 5.0f && getReal(proc, "toneMid") == 5.0f &&
               getReal(proc, "toneTreble") == 5.0f,
           "tone stack defaults flat (5/5/5)");
-    check(getReal(proc, "inputLevel") == 0.5f && getReal(proc, "outputLevel") == 0.5f,
-          "input/output gains default to unity (0.5)");
+    check(proc.parameters.getParameter("inputLevel") == nullptr &&
+              proc.parameters.getParameter("outputLevel") == nullptr,
+          "Input and Output parameters removed");
   }
 
   // ---- Pitch shifter: +12 semitones moves 440 Hz to 880 Hz ----------------
@@ -203,7 +201,7 @@ int main(int argc, char** argv) {
     setNorm(proc, "toneEqEnabled", 0.0f);
     setNorm(proc, "gateEnabled", 0.0f);
     setNorm(proc, "pitchEnabled", 1.0f);
-    setNorm(proc, "pitchWindow", 0.5f);  // 30 ms
+    setNorm(proc, "pitchWindow", 1.0f / 3.0f);  // 30 ms (choice index 1 of 4)
     setReal(proc, "pitchSemitones", 12.0f);
     setNorm(proc, "pitchMix", 1.0f);
 

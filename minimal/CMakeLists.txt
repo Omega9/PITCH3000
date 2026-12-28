@@ -43,38 +43,6 @@ if(NOT EXISTS "${T3K_PLUGIN_DIR}/include/PitchShift.h")
 endif()
 
 # ---------------------------------------------------------------------------
-# PitchShift's 10 ms buffer window.
-#
-# Upstream's PitchShift.h hardcodes the four windows 20/30/40/60 ms. Instead of
-# editing the submodule (which would conflict with upstream updates), we write
-# a patched copy of the header into the build tree with a fifth, 10 ms window
-# prepended. The submodule stays pristine; the anchors are verified below so a
-# future upstream change fails loudly instead of silently dropping 10 ms.
-# ---------------------------------------------------------------------------
-set(P3K_GEN_DIR "${CMAKE_BINARY_DIR}/generated/p3k")
-file(MAKE_DIRECTORY "${P3K_GEN_DIR}")
-file(READ "${T3K_PLUGIN_DIR}/include/PitchShift.h" _p3k_psh)
-set(_p3k_psh_orig "${_p3k_psh}")
-string(REPLACE
-    "enum class Window { ms20, ms30, ms40, ms60 };"
-    "enum class Window { ms10, ms20, ms30, ms40, ms60 };"
-    _p3k_psh "${_p3k_psh}")
-string(REPLACE
-    "static constexpr std::array<int, 4> kWindowMs{20, 30, 40, 60};"
-    "static constexpr std::array<int, 5> kWindowMs{10, 20, 30, 40, 60};"
-    _p3k_psh "${_p3k_psh}")
-foreach(_needle "enum class Window { ms10, ms20, ms30, ms40, ms60 };" "std::array<int, 5> kWindowMs{10, 20, 30, 40, 60};")
-    string(FIND "${_p3k_psh}" "${_needle}" _p3k_pos)
-    if(_p3k_pos EQUAL -1)
-        message(FATAL_ERROR
-            "PITCH3000: PitchShift.h no longer matches the 10 ms window patch anchors "
-            "(missing: ${_needle}). Update the string(REPLACE) calls in minimal/CMakeLists.txt.")
-    endif()
-endforeach()
-file(WRITE "${P3K_GEN_DIR}/PitchShift.h" "${_p3k_psh}")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${T3K_PLUGIN_DIR}/include/PitchShift.h")
-
-# ---------------------------------------------------------------------------
 # Plugin target
 # ---------------------------------------------------------------------------
 juce_add_plugin(PITCH3000
@@ -141,7 +109,6 @@ target_sources(PITCH3000 PRIVATE
 target_include_directories(PITCH3000 PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/ui"
-    "${P3K_GEN_DIR}"            # patched PitchShift.h (10 ms window) comes first
     "${T3K_PLUGIN_DIR}/include"
     "${T3K_UI_DIR}"
     "${T3K_UI_DIR}/widgets"
@@ -194,7 +161,6 @@ if(P3K_BUILD_SMOKE_TEST)
     target_include_directories(P3KSmokeTest PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
         "${CMAKE_CURRENT_SOURCE_DIR}/ui"
-        "${P3K_GEN_DIR}"
         "${T3K_PLUGIN_DIR}/include"
         "${T3K_UI_DIR}"
         "${T3K_UI_DIR}/widgets"

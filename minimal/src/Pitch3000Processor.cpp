@@ -7,12 +7,6 @@
 #include "Editor.h"
 
 namespace {
-// Main-stage level as a linear gain: 0.5 = unity, full range ±24 dB
-// (same mapping as TONE3000's faceplate input/output knobs).
-float mainStageGain(float level) {
-  return juce::Decibels::decibelsToGain((level - 0.5f) * 48.0f);
-}
-
 float clampBelowNyquist(double sampleRate, float frequency) {
   return juce::jmin(frequency, static_cast<float>(sampleRate * 0.49));
 }
@@ -24,8 +18,6 @@ Pitch3000Processor::Pitch3000Processor()
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       parameters(*this, nullptr, "PARAMETERS", createParameterLayout()),
       midiMapper(parameters) {
-  pInputLevel = parameters.getRawParameterValue("inputLevel");
-  pOutputLevel = parameters.getRawParameterValue("outputLevel");
   pToneBass = parameters.getRawParameterValue("toneBass");
   pToneMid = parameters.getRawParameterValue("toneMid");
   pToneTreble = parameters.getRawParameterValue("toneTreble");
@@ -65,16 +57,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout Pitch3000Processor::createPa
         .withStringFromValueFunction([](float v, int) { return juce::String(juce::roundToInt(v)); });
   };
 
-  // Input / output gain and the global tone stack (ids, ranges and defaults
-  // identical to TONE3000).
-  layout.add(normParam("inputLevel", 1, 0.5f));
+  // Global tone stack (ids, ranges and defaults identical to TONE3000).
   layout.add(std::make_unique<juce::AudioParameterFloat>(
       juce::ParameterID{"toneBass", 2}, "toneBass", 0.0f, 10.0f, 5.0f));
   layout.add(std::make_unique<juce::AudioParameterFloat>(
       juce::ParameterID{"toneMid", 3}, "toneMid", 0.0f, 10.0f, 5.0f));
   layout.add(std::make_unique<juce::AudioParameterFloat>(
       juce::ParameterID{"toneTreble", 4}, "toneTreble", 0.0f, 10.0f, 5.0f));
-  layout.add(normParam("outputLevel", 5, 0.5f));
   layout.add(std::make_unique<juce::AudioParameterFloat>(
       juce::ParameterID{"gateThreshold", 6}, "gateThreshold", -100.0f, 0.0f, -80.0f));
   layout.add(std::make_unique<juce::AudioParameterBool>(
@@ -132,7 +121,6 @@ const juce::StringArray& Pitch3000Processor::mappableParameterIds() {
       "gateEnabled",     "gateThreshold", "gateRelease", "gateHold",      "gateRange",
       "pitchEnabled",    "pitchSemitones", "pitchStep",  "pitchTonality", "pitchWindow",
       "pitchMix",        "toneEqEnabled", "toneBass",    "toneMid",       "toneTreble",
-      "inputLevel",      "outputLevel",
   };
   return ids;
 }
@@ -172,11 +160,6 @@ void Pitch3000Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   trebleFilter.reset();
   dcBlocker.reset();
   eqParamsDirty = true;
-
-  inputGainSmoother.reset(hostSampleRate, 0.02);
-  outputGainSmoother.reset(hostSampleRate, 0.02);
-  inputGainSmoother.setCurrentAndTargetValue(mainStageGain(pInputLevel->load()));
-  outputGainSmoother.setCurrentAndTargetValue(mainStageGain(pOutputLevel->load()));
 
   gateWasEnabled = false;
   toneEqWasEnabled = false;
@@ -229,12 +212,8 @@ void Pitch3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
   if (numChannels <= 0 || numSamples <= 0) return;
   for (int ch = numChannels; ch < buffer.getNumChannels(); ++ch) buffer.clear(ch, 0, numSamples);
 
-  // Input gain.
-  inputGainSmoother.setTargetValue(mainStageGain(pInputLevel->load()));
-  inputGainSmoother.applyGain(buffer, numSamples);
-
-  // Noise gate (post input gain, so the threshold's dB meaning matches the
-  // level heading into the shifter).
+  // Noise gate (the threshold's dB meaning matches the level heading into
+  // the shifter).
   const bool gateEnabled = pGateEnabled->load() >= 0.5f;
   if (gateEnabled) {
     if (!gateWasEnabled) inputGate.reset();
@@ -294,10 +273,6 @@ void Pitch3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     trebleFilter.process(context);
   }
   toneEqWasEnabled = toneEqEnabled;
-
-  // Output gain.
-  outputGainSmoother.setTargetValue(mainStageGain(pOutputLevel->load()));
-  outputGainSmoother.applyGain(buffer, numSamples);
 }
 
 juce::AudioProcessorEditor* Pitch3000Processor::createEditor() { return new Pitch3000Editor(*this); }

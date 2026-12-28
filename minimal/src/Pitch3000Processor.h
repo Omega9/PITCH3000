@@ -95,8 +95,6 @@ private:
   std::atomic<bool> applyingPreset{false};
   std::atomic<bool> presetDirty{false};
 
-  std::atomic<float>* pInputLevel = nullptr;
-  std::atomic<float>* pOutputLevel = nullptr;
   std::atomic<float>* pToneBass = nullptr;
   std::atomic<float>* pToneMid = nullptr;
   std::atomic<float>* pToneTreble = nullptr;
@@ -124,9 +122,6 @@ private:
   StereoFilter midFilter;
   StereoFilter trebleFilter;
   StereoFilter dcBlocker;
-
-  juce::SmoothedValue<float> inputGainSmoother;
-  juce::SmoothedValue<float> outputGainSmoother;
 
   double hostSampleRate = 48000.0;
   bool gateWasEnabled = false;

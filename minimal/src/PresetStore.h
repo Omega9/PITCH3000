@@ -30,7 +30,7 @@ public:
 
   // Default preset: GATE and PITCH enabled, everything else at factory
   // defaults. Values are real (denormalised) parameter units, pitchWindow is
-  // the choice index (0=10 ms, 1=20, 2=30, 3=40, 4=60).
+  // the choice index (0=20 ms, 1=30, 2=40, 3=60).
   static juce::ValueTree makeDefaultPreset();
   static juce::ValueTree emptyPreset(const juce::String& id, const juce::String& name);
 
