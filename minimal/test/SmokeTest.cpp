@@ -82,7 +82,7 @@ std::vector<float> runSine(Pitch3000Processor& proc, double sr, int blockSize, d
 }
 
 bool writeEditorShot(Pitch3000Editor& editor, const juce::File& file) {
-  editor.setSize(680, 660);
+  editor.setSize(520, 660);
   editor.resized();
   juce::Image image(juce::Image::ARGB, editor.getWidth(), editor.getHeight(), true);
   {

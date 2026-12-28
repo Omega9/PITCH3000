@@ -21,16 +21,17 @@
 
 namespace {
 
-constexpr int kDesignW = 680;
+constexpr int kDesignW = 520;
 constexpr int kDesignH = 660;
 constexpr int kHeaderH = 56;
 constexpr int kHintBarH = 24;
+constexpr int kCardW = kDesignW - 48;  // 24 px margins on both sides
 
-const juce::Rectangle<int> kGateCard{24, 68, 632, 164};
-const juce::Rectangle<int> kPitchCard{24, 244, 632, 236};
-const juce::Rectangle<int> kFooterCard{24, 492, 632, 144};
-const juce::Rectangle<int> kMidiCard{24, 68, 632, 296};
-const juce::Rectangle<int> kPresetCard{24, 68, 632, 430};
+const juce::Rectangle<int> kGateCard{24, 68, kCardW, 164};
+const juce::Rectangle<int> kPitchCard{24, 244, kCardW, 236};
+const juce::Rectangle<int> kFooterCard{24, 492, kCardW, 144};
+const juce::Rectangle<int> kMidiCard{24, 68, kCardW, 296};
+const juce::Rectangle<int> kPresetCard{24, 68, kCardW, 430};
 
 using t3k::ui::ChromeIconButton;
 using t3k::ui::ChromeTextButton;
@@ -303,7 +304,7 @@ public:
         startLearn(target);
       }
     };
-    picker_.setHelpText("Control to map: pick a control, then move a MIDI knob, press a pedal or type its CC number.");
+    picker_.setHelpText("Pick a control, then move a MIDI knob or type its CC number.");
     addAndMakeVisible(picker_);
 
     viewport_.setViewedComponent(&rowsHost_, false);
@@ -420,7 +421,7 @@ public:
 
     g.setColour(theme::kSubtle);
     g.setFont(Fonts::sans(12.0f));
-    g.drawText("Map MIDI CC or note controls to the plugin's parameters. Mappings travel with the plugin state.",
+    g.drawText("Map MIDI CC or notes to parameters. Mappings save with the plugin state.",
                24, 40, kDesignW - 48, 18, juce::Justification::centredLeft, false);
 
     paint::fill(g, kMidiCard.toFloat(), theme::kPanelCorner, theme::kPanelBg);
@@ -438,18 +439,18 @@ public:
     g.setFont(Fonts::sans(12.0f));
     g.drawText("Control to map", 24, 380, 300, 16, juce::Justification::centredLeft, false);
     g.drawText("MIDI Channel", 24, 446, 300, 16, juce::Justification::centredLeft, false);
-    g.drawText("Omni listens on every channel.", 210, 466, 300, 26, juce::Justification::centredLeft,
+    g.drawText("Omni listens on every channel.", 188, 466, 300, 26, juce::Justification::centredLeft,
                false);
 
     g.setColour(theme::kSubtle);
-    g.drawText("Choose a control, then move your MIDI control or type its CC number. Mappings save with the plugin.",
+    g.drawText("Choose a control, then move a MIDI knob or type its CC number.",
                24, 524, kDesignW - 48, 18, juce::Justification::centredLeft, false);
   }
 
   void resized() override {
     viewport_.setBounds(kMidiCard.reduced(1));
-    picker_.setBounds(24, 400, 320, 26);
-    channelBox_.setBounds(24, 466, 170, 26);
+    picker_.setBounds(24, 400, 300, 26);
+    channelBox_.setBounds(24, 466, 150, 26);
     layoutRows();
   }
 
@@ -805,8 +806,8 @@ public:
 
     g.setColour(theme::kSubtle);
     g.setFont(Fonts::sans(12.0f));
-    g.drawText("Click a preset to load it. Rename, reorder or remove your own presets.",
-               24, 40, 380, 18, juce::Justification::centredLeft, false);
+    g.drawText("Click a preset to load it. Icons rename, reorder and remove user presets.",
+               24, 40, kDesignW - 48, 18, juce::Justification::centredLeft, false);
 
     paint::fill(g, kPresetCard.toFloat(), theme::kPanelCorner, theme::kPanelBg);
     paint::border(g, kPresetCard.toFloat(), theme::kPanelCorner, theme::kBorder);
@@ -828,7 +829,7 @@ public:
   }
 
   void resized() override {
-    search_.setBounds(kDesignW - 24 - 220, 12, 220, 26);
+    search_.setBounds(kDesignW - 24 - 200, 12, 200, 26);
     viewport_.setBounds(kPresetCard.reduced(1));
     layoutRows();
   }
@@ -857,7 +858,7 @@ private:
 }  // namespace
 
 // ---------------------------------------------------------------------------
-// Root: vertical GATE / PITCH / footer layout in a 680x660 design box,
+// Root: vertical GATE / PITCH / footer layout in a 520x660 design box,
 // scaled by the editor; a 24px hint strip runs along the bottom.
 // ---------------------------------------------------------------------------
 class Pitch3000Editor::Root : public juce::Component, private juce::Timer {
@@ -906,10 +907,10 @@ public:
     // Align every knob's label slot to the same bottom line, like the
     // original Faceplate does (knobY(size) = bottom - heightFor(size)).
     const int gateBottom = 60 + Knob::heightFor(48);
-    threshold_->setBounds(36, 60, 130, Knob::heightFor(48));
-    release_->setBounds(236, gateBottom - Knob::heightFor(36), 110, Knob::heightFor(36));
-    hold_->setBounds(354, gateBottom - Knob::heightFor(36), 110, Knob::heightFor(36));
-    range_->setBounds(472, gateBottom - Knob::heightFor(36), 110, Knob::heightFor(36));
+    threshold_->setBounds(22, 60, 112, Knob::heightFor(48));
+    release_->setBounds(152, gateBottom - Knob::heightFor(36), 76, Knob::heightFor(36));
+    hold_->setBounds(264, gateBottom - Knob::heightFor(36), 76, Knob::heightFor(36));
+    range_->setBounds(376, gateBottom - Knob::heightFor(36), 76, Knob::heightFor(36));
     gateDim_.addAndMakeVisible(*threshold_);
     gateDim_.addAndMakeVisible(*release_);
     gateDim_.addAndMakeVisible(*hold_);
@@ -946,20 +947,21 @@ public:
                                                    Key::pitchStep);
 
     const int pitchBottom = 52 + Knob::heightFor(48);
-    semitones_->setBounds(40, 52, 150, Knob::heightFor(48));
-    step_->setTopLeftPosition(220, 64 + (36 - 20) / 2);
-    tonality_->setBounds(280, pitchBottom - Knob::heightFor(36), 110, Knob::heightFor(36));
-    buffer_->setBounds(392, pitchBottom - Knob::heightFor(36), 110, Knob::heightFor(36));
-    mix_->setBounds(504, pitchBottom - Knob::heightFor(36), 110, Knob::heightFor(36));
+    semitones_->setBounds(28, 52, 130, Knob::heightFor(48));
+    step_->setTopLeftPosition(156, 64 + (36 - 20) / 2);
+    tonality_->setBounds(208, pitchBottom - Knob::heightFor(36), 76, Knob::heightFor(36));
+    buffer_->setBounds(294, pitchBottom - Knob::heightFor(36), 76, Knob::heightFor(36));
+    mix_->setBounds(380, pitchBottom - Knob::heightFor(36), 76, Knob::heightFor(36));
     pitchDim_.addAndMakeVisible(*semitones_);
     pitchDim_.addAndMakeVisible(*step_);
     pitchDim_.addAndMakeVisible(*tonality_);
     pitchDim_.addAndMakeVisible(*buffer_);
     pitchDim_.addAndMakeVisible(*mix_);
     semitones_->setHelpText("Semitones: shift the pitch, -24 to +24 semitones.");
-    tonality_->setHelpText("Tonality: frequency above which the dry signal bypasses the shifter. Off: pure shift.");
-    buffer_->setHelpText("Buffer: delay buffer 10/20/30/40/60 ms. Lower is less latency; reported latency is half the buffer plus 1 ms.");
+    tonality_->setHelpText("Tonality: dry-bypass frequency above which the shift stops (Off = pure shift).");
+    buffer_->setHelpText("Buffer: 20/30/40/60 ms. Reported latency is half the buffer plus 1 ms.");
     mix_->setHelpText("Mix: dry/shifted blend, 0-100% shifted.");
+    step_->setHelpText("STEP: whole-semitone transpose. Off: smooth sweep like a whammy.");
 
     pitchPower_ = std::make_unique<p3k::ui::BoundPowerButton>(
         params->getParameter("pitchEnabled"), Icon::Power, ChromeIconButton::Tone::power,
@@ -993,9 +995,10 @@ public:
         params->getParameter("toneTreble"),
         knobOptions("toneTreble", "Treble", 48, Knob::Thumb::primary, Knob::Variant::full,
                     &scales::tone(), std::nullopt, Key::toneTreble));
-    bass_->setBounds(150, 44, 96, Knob::heightFor(48));
-    middle_->setBounds(268, 44, 96, Knob::heightFor(48));
-    treble_->setBounds(386, 44, 96, Knob::heightFor(48));
+    // Centered three-knob tone stack inside the narrower card.
+    bass_->setBounds(70, 44, 96, Knob::heightFor(48));
+    middle_->setBounds(188, 44, 96, Knob::heightFor(48));
+    treble_->setBounds(306, 44, 96, Knob::heightFor(48));
     toneDim_.addAndMakeVisible(*bass_);
     toneDim_.addAndMakeVisible(*middle_);
     toneDim_.addAndMakeVisible(*treble_);
@@ -1004,7 +1007,7 @@ public:
         params->getParameter("toneEqEnabled"), Icon::Power, ChromeIconButton::Tone::power,
         Key::tonePower);
     addAndMakeVisible(*tonePower_);
-    tonePower_->setBounds(kFooterCard.getX() + 284, kFooterCard.getY() + 14, 20, 20);
+    tonePower_->setBounds(kFooterCard.getRight() - 40, kFooterCard.getY() + 14, 20, 20);
 
     // Power switches dim and lock their controls while off.
     gatePower_->valueChanged = [this](bool on) { gateDim_.setOff(!on); };
@@ -1017,7 +1020,7 @@ public:
     // ---- Header MIDI button + page ---------------------------------------
     midiButton_ = std::make_unique<ChromeTextButton>("MIDI", Key::settings);
     midiButton_->setHelpText("MIDI mapping: open the MIDI page to map CC or note controls.");
-    midiButton_->setTopLeftPosition(kDesignW - 24 - midiButton_->getWidth(), 18);
+    midiButton_->setTopLeftPosition(kDesignW - 20 - midiButton_->getWidth(), 18);
     midiButton_->onClick = [this] { toggleMidi(); };
     addAndMakeVisible(*midiButton_);
 
@@ -1026,44 +1029,44 @@ public:
     midiPanel_->setBounds(0, kHeaderH, kDesignW, kDesignH - kHeaderH - kHintBarH);
 
     // ---- Header preset bar + presets page --------------------------------
-    prevPreset_ = std::make_unique<IconButton>(Icon::ChevronLeft, 24, 16);
+    prevPreset_ = std::make_unique<IconButton>(Icon::ChevronLeft, 22, 15);
     prevPreset_->setTitle("Previous preset");
-    prevPreset_->setHelpText("Previous preset: step back through the preset list.");
+    prevPreset_->setHelpText("Previous preset.");
     prevPreset_->onClick = [this] {
       proc_.stepPreset(-1);
       refreshPresetLabel();
     };
     addAndMakeVisible(*prevPreset_);
-    prevPreset_->setBounds(168, 16, 24, 24);
+    prevPreset_->setBounds(146, 17, 22, 22);
 
     nameButton_ = std::make_unique<PresetNameButton>();
-    nameButton_->setBounds(192, 16, 152, 24);
+    nameButton_->setBounds(170, 16, 128, 24);
     nameButton_->onClick = [this] { togglePresets(); };
     addAndMakeVisible(*nameButton_);
 
-    nextPreset_ = std::make_unique<IconButton>(Icon::ChevronRight, 24, 16);
+    nextPreset_ = std::make_unique<IconButton>(Icon::ChevronRight, 22, 15);
     nextPreset_->setTitle("Next preset");
-    nextPreset_->setHelpText("Next preset: step forward through the preset list.");
+    nextPreset_->setHelpText("Next preset.");
     nextPreset_->onClick = [this] {
       proc_.stepPreset(1);
       refreshPresetLabel();
     };
     addAndMakeVisible(*nextPreset_);
-    nextPreset_->setBounds(346, 16, 24, 24);
+    nextPreset_->setBounds(300, 17, 22, 22);
 
-    savePreset_ = std::make_unique<IconButton>(Icon::Save, 24, 15);
+    savePreset_ = std::make_unique<IconButton>(Icon::Save, 22, 14);
     savePreset_->setTitle("Save preset");
-    savePreset_->setHelpText("Save preset: store the current settings under a name.");
+    savePreset_->setHelpText("Save preset under a name.");
     savePreset_->onClick = [this] { openSaveDialog(); };
     addAndMakeVisible(*savePreset_);
-    savePreset_->setBounds(374, 16, 24, 24);
+    savePreset_->setBounds(328, 17, 22, 22);
 
-    newPreset_ = std::make_unique<IconButton>(Icon::Plus, 24, 16);
+    newPreset_ = std::make_unique<IconButton>(Icon::Plus, 22, 15);
     newPreset_->setTitle("New preset");
-    newPreset_->setHelpText("New preset: save a copy of the current settings under a new name.");
+    newPreset_->setHelpText("New preset: save a copy under a new name.");
     newPreset_->onClick = [this] { openNewDialog(); };
     addAndMakeVisible(*newPreset_);
-    newPreset_->setBounds(402, 16, 24, 24);
+    newPreset_->setBounds(354, 17, 22, 22);
 
     presetPanel_ = std::make_unique<PresetPanel>(
         proc_, [this](const juce::String& id, const juce::String& currentName) {
@@ -1074,7 +1077,7 @@ public:
 
     nameDialog_ = std::make_unique<PresetNameDialog>();
     addChildComponent(*nameDialog_);
-    nameDialog_->setBounds(190, 150, 300, 104);
+    nameDialog_->setBounds(110, 150, 300, 104);
 
     startTimerHz(15);
     updateLatencyText();
@@ -1097,18 +1100,18 @@ public:
 
     // Wordmark, version (left of the MIDI button), cards.
     g.setColour(theme::kWhite);
-    g.setFont(Fonts::tracked(Fonts::mono(22.0f, true), 0.08f));
-    g.drawText("PITCH3000", 24, 12, 320, 32, juce::Justification::centredLeft, false);
+    g.setFont(Fonts::tracked(Fonts::mono(20.0f, true), 0.06f));
+    g.drawText("PITCH3000", 20, 14, 200, 28, juce::Justification::centredLeft, false);
 
-    const int midiX = midiButton_ != nullptr ? midiButton_->getX() : kDesignW - 24;
+    const int midiX = midiButton_ != nullptr ? midiButton_->getX() : kDesignW - 20;
     g.setColour(theme::kSubtle);
     g.setFont(Fonts::mono(10.0f));
-    g.drawText(juce::String("v") + P3K_VERSION_STRING, midiX - 12 - 120, 18, 120, 20,
+    g.drawText(juce::String("v") + P3K_VERSION_STRING, midiX - 10 - 60, 18, 60, 20,
                juce::Justification::centredRight, false);
 
     drawCard(g, kGateCard, "GATE", {kGateCard.getX() + 20, kGateCard.getY() + 14});
     drawCard(g, kPitchCard, "PITCH", {kPitchCard.getX() + 20, kPitchCard.getY() + 14});
-    drawCard(g, kFooterCard, "TONE", {kFooterCard.getX() + 312, kFooterCard.getY() + 14});
+    drawCard(g, kFooterCard, "TONE", {kFooterCard.getX() + 20, kFooterCard.getY() + 14});
 
     // Hint strip along the bottom (same treatment as TONE3000's HintBar).
     const juce::Rectangle<int> hintArea(0, kDesignH - kHintBarH, kDesignW, kHintBarH);
@@ -1117,10 +1120,8 @@ public:
     paint::hairlineH(g, 0.0f, static_cast<float>(kDesignW), static_cast<float>(hintArea.getY()),
                      theme::kBorder);
     if (hintText_.isNotEmpty()) {
-      g.setColour(theme::kMuted);
-      g.setFont(Fonts::sans(13.0f));
-      g.drawText(hintText_, 24, hintArea.getY(), kDesignW - 48, hintArea.getHeight(),
-                 juce::Justification::centredLeft, true);
+      paint::cssLine(g, hintText_, 24.0f, static_cast<float>(hintArea.getY()) + 4.0f, 16.0f,
+                     static_cast<float>(kDesignW - 48), Fonts::sans(12.5f), theme::kMuted);
     }
   }
 
@@ -1187,7 +1188,7 @@ private:
                           presetsChanged();
                         }
                       });
-    nameDialog_->setBounds(190, 150, 300, 104);
+    nameDialog_->setBounds(110, 150, 300, 104);
     nameDialog_->toFront(true);
   }
 
@@ -1199,7 +1200,7 @@ private:
                           presetsChanged();
                         }
                       });
-    nameDialog_->setBounds(190, 150, 300, 104);
+    nameDialog_->setBounds(110, 150, 300, 104);
     nameDialog_->toFront(true);
   }
 
@@ -1211,7 +1212,7 @@ private:
                           presetsChanged();
                         }
                       });
-    nameDialog_->setBounds(190, 150, 300, 104);
+    nameDialog_->setBounds(110, 150, 300, 104);
     nameDialog_->toFront(true);
   }
 
