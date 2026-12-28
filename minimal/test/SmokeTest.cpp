@@ -7,8 +7,10 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
+#include "Editor.h"
 #include "Pitch3000Processor.h"
 
 namespace {
@@ -79,10 +81,53 @@ std::vector<float> runSine(Pitch3000Processor& proc, double sr, int blockSize, d
   return out;
 }
 
+bool writeEditorShot(Pitch3000Editor& editor, const juce::File& file) {
+  editor.setSize(680, 660);
+  editor.resized();
+  juce::Image image(juce::Image::ARGB, editor.getWidth(), editor.getHeight(), true);
+  {
+    juce::Graphics g(image);
+    editor.paintEntireComponent(g, true);
+  }
+  if (file.existsAsFile()) file.deleteFile();
+  juce::FileOutputStream out(file);
+  if (!out.openedOk()) return false;
+  juce::PNGImageFormat png;
+  return png.writeImageToStream(image, out);
+}
+
+juce::Button* findButtonByText(juce::Component& root, const juce::String& text) {
+  for (auto* child : root.getChildren()) {
+    if (auto* b = dynamic_cast<juce::Button*>(child))
+      if (b->getButtonText() == text) return b;
+    if (auto* found = findButtonByText(*child, text)) return found;
+  }
+  return nullptr;
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   juce::ScopedJuceInitialiser_GUI init;
+  if (argc >= 3 && std::strcmp(argv[1], "--shot") == 0) {
+    Pitch3000Processor proc;
+    proc.setPlayConfigDetails(2, 2, 48000.0, 512);
+    proc.prepareToPlay(48000.0, 512);
+    Pitch3000Editor editor(proc);
+    const juce::File outDir(argv[2]);
+    const bool mainOk = writeEditorShot(editor, outDir.getChildFile("pitch3000-main.png"));
+    bool midiOk = false;
+    proc.midiMapper.setCcMapping("gateThreshold", 7);
+    proc.midiMapper.setCcMapping("pitchEnabled", 21);
+    proc.midiMapper.setCcMapping("pitchMix", 74);
+    proc.midiMapper.startLearn("gateHold");
+    if (auto* midi = findButtonByText(editor, "MIDI")) {
+      if (midi->onClick) midi->onClick();
+      midiOk = writeEditorShot(editor, outDir.getChildFile("pitch3000-midi.png"));
+    }
+    std::printf("shots: main=%s midi=%s\n", mainOk ? "ok" : "FAIL", midiOk ? "ok" : "FAIL");
+    return mainOk && midiOk ? 0 : 1;
+  }
   const double sr = 48000.0;
   const int block = 512;
 

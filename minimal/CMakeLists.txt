@@ -192,8 +192,11 @@ if(P3K_BUILD_SMOKE_TEST)
     target_sources(P3KSmokeTest PRIVATE test/SmokeTest.cpp)
     target_include_directories(P3KSmokeTest PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/ui"
         "${P3K_GEN_DIR}"
         "${T3K_PLUGIN_DIR}/include"
+        "${T3K_UI_DIR}"
+        "${T3K_UI_DIR}/widgets"
     )
     target_compile_definitions(P3KSmokeTest PRIVATE
         JUCE_WEB_BROWSER=0
