@@ -1,0 +1,100 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_dsp/juce_dsp.h>
+
+#include "MidiMapper.h"
+#include "NoiseGate.h"
+#include "PitchShift.h"
+
+// Minimal PITCH3000 processor: input gain -> noise gate -> pitch shifter ->
+// DC blocker -> three-band tone stack -> output gain. No NAM/IR chain, no
+// network. Parameter ids match TONE3000's, so MIDI maps and host automation
+// carry over.
+class Pitch3000Processor : public juce::AudioProcessor,
+                           private juce::AudioProcessorValueTreeState::Listener {
+public:
+  Pitch3000Processor();
+  ~Pitch3000Processor() override = default;
+
+  void prepareToPlay(double sampleRate, int samplesPerBlock) override;
+  void releaseResources() override;
+  bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
+  void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+  juce::AudioProcessorEditor* createEditor() override;
+  bool hasEditor() const override { return true; }
+
+  const juce::String getName() const override { return "PITCH3000"; }
+  bool acceptsMidi() const override { return true; }
+  bool producesMidi() const override { return false; }
+  bool isMidiEffect() const override { return false; }
+  double getTailLengthSeconds() const override { return 0.0; }
+
+  int getNumPrograms() override { return 1; }
+  int getCurrentProgram() override { return 0; }
+  void setCurrentProgram(int) override {}
+  const juce::String getProgramName(int) override { return {}; }
+  void changeProgramName(int, const juce::String&) override {}
+
+  void getStateInformation(juce::MemoryBlock& destData) override;
+  void setStateInformation(const void* data, int sizeInBytes) override;
+
+  juce::AudioProcessorValueTreeState parameters;
+  MidiMapper midiMapper;
+
+  // Fires on the message thread whenever the MIDI map (or learn state)
+  // changes, so the editor can refresh its MIDI page.
+  juce::ChangeBroadcaster midiMapBroadcaster;
+
+  static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+
+  // Parameters offered on the MIDI mapping page, in display order.
+  static const juce::StringArray& mappableParameterIds();
+
+private:
+  void parameterChanged(const juce::String& parameterID, float newValue) override;
+  void updateLatency();
+  void updateEqCoefficients();
+
+  std::atomic<float>* pInputLevel = nullptr;
+  std::atomic<float>* pOutputLevel = nullptr;
+  std::atomic<float>* pToneBass = nullptr;
+  std::atomic<float>* pToneMid = nullptr;
+  std::atomic<float>* pToneTreble = nullptr;
+  std::atomic<float>* pToneEqEnabled = nullptr;
+  std::atomic<float>* pGateEnabled = nullptr;
+  std::atomic<float>* pGateThreshold = nullptr;
+  std::atomic<float>* pGateRelease = nullptr;
+  std::atomic<float>* pGateHold = nullptr;
+  std::atomic<float>* pGateRange = nullptr;
+  std::atomic<float>* pPitchEnabled = nullptr;
+  std::atomic<float>* pPitchSemitones = nullptr;
+  std::atomic<float>* pPitchStep = nullptr;
+  std::atomic<float>* pPitchTonality = nullptr;
+  std::atomic<float>* pPitchWindow = nullptr;
+  std::atomic<float>* pPitchMix = nullptr;
+
+  NoiseGate inputGate;
+  PitchShift pitchShift;
+
+  // ProcessorDuplicator runs one filter per channel, so a single monomorphised
+  // filter object handles mono and stereo buffers alike (same as TONE3000).
+  using StereoFilter =
+      juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>>;
+  StereoFilter bassFilter;
+  StereoFilter midFilter;
+  StereoFilter trebleFilter;
+  StereoFilter dcBlocker;
+
+  juce::SmoothedValue<float> inputGainSmoother;
+  juce::SmoothedValue<float> outputGainSmoother;
+
+  double hostSampleRate = 48000.0;
+  bool gateWasEnabled = false;
+  bool toneEqWasEnabled = false;
+  bool eqParamsDirty = true;
+  float lastBass = -1.0f, lastMid = -1.0f, lastTreble = -1.0f;
+
+  JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Pitch3000Processor)
+};
