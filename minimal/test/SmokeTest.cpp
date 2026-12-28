@@ -44,7 +44,7 @@ bool getBool(Pitch3000Processor& p, const char* id) {
 double magAt(const std::vector<float>& x, double sr, double freq) {
   double re = 0.0, im = 0.0;
   for (size_t i = 0; i < x.size(); ++i) {
-    const double ph = 2.0 * M_PI * freq * static_cast<double>(i) / sr;
+    const double ph = 2.0 * juce::MathConstants<double>::pi * freq * static_cast<double>(i) / sr;
     re += x[i] * std::cos(ph);
     im -= x[i] * std::sin(ph);
   }
@@ -69,7 +69,7 @@ std::vector<float> runSine(Pitch3000Processor& proc, double sr, int blockSize, d
     buffer.setSize(2, n, false, false, true);
     for (int ch = 0; ch < 2; ++ch)
       for (int i = 0; i < n; ++i) {
-        const double ph = 2.0 * M_PI * freq * static_cast<double>(pos + i) / sr;
+        const double ph = 2.0 * juce::MathConstants<double>::pi * freq * static_cast<double>(pos + i) / sr;
         buffer.setSample(ch, i, static_cast<float>(amplitude * std::sin(ph)));
       }
     juce::MidiBuffer midi;
