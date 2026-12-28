@@ -42,10 +42,11 @@ Pitch3000Processor::Pitch3000Processor()
   pPitchWindow = parameters.getRawParameterValue("pitchWindow");
   pPitchMix = parameters.getRawParameterValue("pitchMix");
 
-  parameters.addParameterListener("pitchEnabled", this);
-  parameters.addParameterListener("pitchWindow", this);
+  for (const auto& id : mappableParameterIds()) parameters.addParameterListener(id, this);
 
   midiMapper.onChanged = [this] { midiMapBroadcaster.sendChangeMessage(); };
+  midiMapper.onProgramChange = [this](int program) { loadPresetAtIndex(program); };
+  midiMapper.onPresetStep = [this](int delta) { stepPreset(delta); };
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout Pitch3000Processor::createParameterLayout() {
@@ -99,7 +100,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout Pitch3000Processor::createPa
   // Pitch shift. The window choices come from PitchShift::kWindowMs, which the
   // build patches to 10/20/30/40/60 ms; the default stays 30 ms.
   layout.add(std::make_unique<juce::AudioParameterBool>(
-      juce::ParameterID{"pitchEnabled", 39}, "pitchEnabled", false));
+      juce::ParameterID{"pitchEnabled", 39}, "pitchEnabled", true));
   layout.add(std::make_unique<juce::AudioParameterFloat>(
       juce::ParameterID{"pitchSemitones", 40}, "pitchSemitones",
       static_cast<float>(-PitchShift::kSemitoneRange), static_cast<float>(PitchShift::kSemitoneRange),
@@ -202,6 +203,7 @@ void Pitch3000Processor::updateLatency() {
 
 void Pitch3000Processor::parameterChanged(const juce::String& parameterID, float) {
   if (parameterID == "pitchEnabled" || parameterID == "pitchWindow") updateLatency();
+  if (!applyingPreset.load()) presetDirty.store(true);
 }
 
 void Pitch3000Processor::updateEqCoefficients() {
@@ -302,6 +304,8 @@ juce::AudioProcessorEditor* Pitch3000Processor::createEditor() { return new Pitc
 
 void Pitch3000Processor::getStateInformation(juce::MemoryBlock& destData) {
   juce::ValueTree root("PITCH3000_STATE");
+  root.setProperty("presetId", activePresetId_, nullptr);
+  root.setProperty("presetName", activePresetName_, nullptr);
   root.appendChild(parameters.copyState(), nullptr);
   const auto midi = midiMapper.toValueTree();
   if (midi.isValid()) root.appendChild(midi, nullptr);
@@ -314,6 +318,7 @@ void Pitch3000Processor::setStateInformation(const void* data, int sizeInBytes) 
   auto root = juce::ValueTree::fromXml(*xml);
   if (!root.isValid() || !root.hasType("PITCH3000_STATE")) return;
 
+  applyingPreset.store(true);
   const auto paramType = parameters.state.getType();
   const auto paramState = root.getChildWithName(paramType);
   if (paramState.isValid()) parameters.replaceState(paramState);
@@ -329,7 +334,167 @@ void Pitch3000Processor::setStateInformation(const void* data, int sizeInBytes) 
   }
   if (!restoredMidi) midiMapper.restoreFromValueTree(juce::ValueTree());
 
+  activePresetId_ = root.getProperty("presetId", PresetStore::kDefaultPresetId).toString();
+  activePresetName_ =
+      root.getProperty("presetName", PresetStore::kDefaultPresetName).toString();
+  if (activePresetId_.isEmpty()) activePresetId_ = PresetStore::kDefaultPresetId;
+  if (activePresetName_.isEmpty()) activePresetName_ = PresetStore::kDefaultPresetName;
+  presetDirty.store(false);
+  applyingPreset.store(false);
+
   updateLatency();
+  presetsChanged.sendChangeMessage();
+}
+
+// ---------------------------------------------------------------------------
+// Presets
+// ---------------------------------------------------------------------------
+juce::ValueTree Pitch3000Processor::capturePresetTree() const {
+  auto tree = PresetStore::emptyPreset({}, {});
+  auto params = tree.getChildWithName(PresetStore::kParamsTag);
+  for (const auto& id : mappableParameterIds()) {
+    if (auto* p = parameters.getParameter(id))
+      params.setProperty(id, static_cast<double>(p->convertFrom0to1(p->getValue())), nullptr);
+  }
+  return tree;
+}
+
+bool Pitch3000Processor::applyPresetTree(const juce::ValueTree& tree) {
+  if (!tree.isValid() || !tree.hasType(PresetStore::kPresetTag)) return false;
+  const auto params = tree.getChildWithName(PresetStore::kParamsTag);
+  if (!params.isValid()) return false;
+
+  applyingPreset.store(true);
+  for (const auto& id : mappableParameterIds()) {
+    if (!params.hasProperty(id)) continue;
+    auto* p = parameters.getParameter(id);
+    if (p == nullptr) continue;
+    const auto real = static_cast<float>(static_cast<double>(params.getProperty(id)));
+    p->setValueNotifyingHost(p->convertTo0to1(real));
+  }
+  updateLatency();
+  applyingPreset.store(false);
+  presetDirty.store(false);
+  return true;
+}
+
+bool Pitch3000Processor::loadPreset(const juce::String& id) {
+  const auto tree = presetStore.load(id);
+  if (!tree.isValid()) return false;
+  if (!applyPresetTree(tree)) return false;
+  activePresetId_ = tree.getProperty("id").toString();
+  activePresetName_ = tree.getProperty("name").toString();
+  if (activePresetId_.isEmpty()) activePresetId_ = id;
+  if (activePresetName_.isEmpty()) activePresetName_ = activePresetId_;
+  presetsChanged.sendChangeMessage();
+  return true;
+}
+
+bool Pitch3000Processor::savePresetAs(const juce::String& name) {
+  const auto info = presetStore.save(name, capturePresetTree());
+  if (info.id.isEmpty()) return false;
+  activePresetId_ = info.id;
+  activePresetName_ = info.name;
+  presetDirty.store(false);
+  presetsChanged.sendChangeMessage();
+  return true;
+}
+
+bool Pitch3000Processor::renamePreset(const juce::String& id, const juce::String& newName) {
+  if (!presetStore.rename(id, newName)) return false;
+  if (activePresetId_ == id) activePresetName_ = newName.trim();
+  presetsChanged.sendChangeMessage();
+  return true;
+}
+
+bool Pitch3000Processor::removePreset(const juce::String& id) {
+  if (!presetStore.remove(id)) return false;
+  if (activePresetId_ == id) {
+    loadPreset(PresetStore::kDefaultPresetId);
+  } else {
+    presetsChanged.sendChangeMessage();
+  }
+  return true;
+}
+
+bool Pitch3000Processor::movePreset(const juce::String& id, int delta) {
+  if (!presetStore.move(id, delta)) return false;
+  presetsChanged.sendChangeMessage();
+  return true;
+}
+
+void Pitch3000Processor::loadPresetAtIndex(int index) {
+  const auto presets = presetStore.list();
+  if (index >= 0 && index < static_cast<int>(presets.size()))
+    loadPreset(presets[static_cast<size_t>(index)].id);
+}
+
+int Pitch3000Processor::activePresetIndex() const {
+  const auto presets = presetStore.list();
+  for (size_t i = 0; i < presets.size(); ++i)
+    if (presets[i].id == activePresetId_) return static_cast<int>(i);
+  return 0;
+}
+
+void Pitch3000Processor::stepPreset(int delta) {
+  const auto presets = presetStore.list();
+  const int count = static_cast<int>(presets.size());
+  if (count <= 0) return;
+  const int next = ((activePresetIndex() + delta) % count + count) % count;
+  loadPreset(presets[static_cast<size_t>(next)].id);
+}
+
+juce::String Pitch3000Processor::suggestedNewPresetName() const {
+  std::vector<juce::String> taken;
+  for (const auto& info : presetStore.list()) taken.push_back(info.name.toLowerCase());
+  for (int n = 1;; ++n) {
+    const auto candidate = "Preset " + juce::String(n);
+    const bool exists = std::any_of(taken.begin(), taken.end(),
+                                    [&](const juce::String& s) { return s == candidate.toLowerCase(); });
+    if (!exists) return candidate;
+  }
+}
+
+juce::String Pitch3000Processor::suggestedSaveName() const {
+  if (activePresetId_ != PresetStore::kDefaultPresetId) return activePresetName_;
+  std::vector<juce::String> taken;
+  for (const auto& info : presetStore.list()) taken.push_back(info.name.toLowerCase());
+  for (int n = 2;; ++n) {
+    const auto candidate = juce::String(PresetStore::kDefaultPresetName) + " " + juce::String(n);
+    const bool exists = std::any_of(taken.begin(), taken.end(),
+                                    [&](const juce::String& s) { return s == candidate.toLowerCase(); });
+    if (!exists) return candidate;
+  }
+}
+
+void Pitch3000Processor::setPresetStoreDirectoryForTesting(const juce::File& dir) {
+  presetStore = PresetStore(dir);
+  activePresetId_ = PresetStore::kDefaultPresetId;
+  activePresetName_ = PresetStore::kDefaultPresetName;
+  loadPreset(PresetStore::kDefaultPresetId);
+}
+
+// ---- Host programs ---------------------------------------------------------
+int Pitch3000Processor::getNumPrograms() {
+  return juce::jmax(1, static_cast<int>(presetStore.list().size()));
+}
+
+int Pitch3000Processor::getCurrentProgram() { return activePresetIndex(); }
+
+void Pitch3000Processor::setCurrentProgram(int index) { loadPresetAtIndex(index); }
+
+const juce::String Pitch3000Processor::getProgramName(int index) {
+  const auto presets = presetStore.list();
+  if (index >= 0 && index < static_cast<int>(presets.size()))
+    return presets[static_cast<size_t>(index)].name;
+  return {};
+}
+
+juce::String Pitch3000Processor::getProgramNameIndexed(int, int index) const {
+  const auto presets = presetStore.list();
+  if (index >= 0 && index < static_cast<int>(presets.size()))
+    return presets[static_cast<size_t>(index)].name;
+  return {};
 }
 
 // JUCE plugin entry point (VST3 / CLAP / Standalone).

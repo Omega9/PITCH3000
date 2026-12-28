@@ -130,6 +130,7 @@ set(P3K_UPSTREAM_UI_WIDGETS
 
 target_sources(PITCH3000 PRIVATE
     src/Pitch3000Processor.cpp
+    src/PresetStore.cpp
     ui/Editor.cpp
     ${T3K_PLUGIN_DIR}/src/PitchShift.cpp
     ${T3K_PLUGIN_DIR}/src/MidiMapper.cpp

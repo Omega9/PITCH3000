@@ -31,6 +31,7 @@ const juce::Rectangle<int> kGateCard{24, 68, 632, 164};
 const juce::Rectangle<int> kPitchCard{24, 244, 632, 236};
 const juce::Rectangle<int> kFooterCard{24, 492, 632, 144};
 const juce::Rectangle<int> kMidiCard{24, 68, 632, 296};
+const juce::Rectangle<int> kPresetCard{24, 68, 632, 430};
 
 using t3k::ui::ChromeIconButton;
 using t3k::ui::ChromeTextButton;
@@ -72,6 +73,8 @@ const MidiTargetInfo kMidiTargets[] = {
     {"toneTreble", "Treble", "Tone stack"},
     {"inputLevel", "Input", "Gain"},
     {"outputLevel", "Output", "Gain"},
+    {"presetPrevious", "Previous preset", "Presets"},
+    {"presetNext", "Next preset", "Presets"},
 };
 
 const MidiTargetInfo* midiTargetInfoFor(const juce::String& id) {
@@ -332,7 +335,8 @@ public:
             const auto source = mo->getProperty("source").toString();
             const int number = static_cast<int>(mo->getProperty("number"));
             const bool isBool = id == "gateEnabled" || id == "toneEqEnabled" ||
-                                id == "pitchEnabled" || id == "pitchStep";
+                                id == "pitchEnabled" || id == "pitchStep" ||
+                                id == "presetPrevious" || id == "presetNext";
             Mapped e;
             e.id = id;
             e.source = (source == "note" ? "Note " : "CC ") + juce::String(number);
@@ -515,6 +519,341 @@ private:
   std::vector<std::unique_ptr<MidiRow>> rows_;
   std::vector<juce::String> pickerIds_;
   juce::String armedTarget_, ccDraft_;
+  bool empty_ = true;
+};
+
+// ---------------------------------------------------------------------------
+// Preset UI: header preset bar controls, save/rename dialog, presets page.
+// ---------------------------------------------------------------------------
+class PillButton : public juce::Button {
+public:
+  explicit PillButton(const juce::String& text) : juce::Button(text) {
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
+  }
+  void paintButton(juce::Graphics& g, bool highlighted, bool down) override {
+    const auto box = getLocalBounds().toFloat();
+    paint::fill(g, box, theme::kIconBoxRadius,
+                (highlighted || down) ? theme::kHighlight : theme::kSurfaceRaised);
+    paint::border(g, box, theme::kIconBoxRadius,
+                  (highlighted || down) ? theme::kMuted : theme::kBorder);
+    paint::capText(g, getButtonText(), box, Fonts::mono(12.0f), 12.0f, theme::kWhite);
+  }
+};
+
+class PresetNameButton : public juce::Button {
+public:
+  PresetNameButton() : juce::Button("Preset") {
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    setHelpText("Preset: click to open the preset browser.");
+  }
+  void setLabelText(const juce::String& text) {
+    if (label_ == text) return;
+    label_ = text;
+    repaint();
+  }
+  void setOpen(bool open) {
+    if (open_ == open) return;
+    open_ = open;
+    repaint();
+  }
+  void paintButton(juce::Graphics& g, bool highlighted, bool down) override {
+    const auto box = getLocalBounds().toFloat();
+    paint::fill(g, box, 6.0f, open_ ? theme::kHighlight : theme::kSurfaceRaised);
+    paint::border(g, box, 6.0f, (open_ || highlighted || down) ? theme::kMuted : theme::kBorder);
+    const auto textBox = getLocalBounds().reduced(8, 0).withTrimmedRight(18);
+    paint::cssLine(g, label_, static_cast<float>(textBox.getX()),
+                   static_cast<float>((getHeight() - lineHeightFor(12.0f)) / 2),
+                   static_cast<float>(lineHeightFor(12.0f)), static_cast<float>(textBox.getWidth()),
+                   Fonts::mono(12.0f), theme::kWhite, juce::Justification::centred);
+    t3k::ui::Icons::draw(
+        g, Icon::ChevronDown,
+        juce::Rectangle<float>(14.0f, 14.0f)
+            .withCentre({static_cast<float>(getWidth() - 13),
+                         static_cast<float>(getHeight()) / 2.0f}),
+        theme::kMuted);
+  }
+
+private:
+  juce::String label_{"Default"};
+  bool open_ = false;
+};
+
+class PresetNameDialog : public juce::Component {
+public:
+  PresetNameDialog() {
+    field_.setPlaceholder("Preset name");
+    field_.setFont(Fonts::sans(13.0f));
+    field_.setAccessibleLabel("Preset name");
+    field_.setHelpText("Type a preset name; press Enter to confirm.");
+    field_.onEnter = [this] { commit(); };
+    addAndMakeVisible(field_);
+
+    ok_.setHelpText("Confirm");
+    ok_.onClick = [this] { commit(); };
+    addAndMakeVisible(ok_);
+    cancel_.setHelpText("Cancel");
+    cancel_.onClick = [this] { setVisible(false); };
+    addAndMakeVisible(cancel_);
+    setVisible(false);
+  }
+
+  void open(const juce::String& title, const juce::String& actionLabel, const juce::String& prefill,
+            std::function<void(const juce::String&)> onCommit) {
+    title_ = title;
+    ok_.setButtonText(actionLabel);
+    onCommit_ = std::move(onCommit);
+    field_.setText(prefill, false);
+    setVisible(true);
+    toFront(true);
+    field_.focus();
+    repaint();
+  }
+
+  void paint(juce::Graphics& g) override {
+    paint::fill(g, getLocalBounds().toFloat(), theme::kPanelCorner, theme::kPanelBg);
+    paint::border(g, getLocalBounds().toFloat(), theme::kPanelCorner, theme::kBorder);
+    g.setColour(theme::kWhite);
+    g.setFont(Fonts::sans(14.0f, true));
+    g.drawText(title_, 14, 10, getWidth() - 28, 20, juce::Justification::centredLeft, false);
+  }
+
+  void resized() override {
+    field_.setBounds(14, 34, getWidth() - 28, 28);
+    const int y = getHeight() - 12 - 24;
+    cancel_.setBounds(getWidth() - 14 - 58, y, 58, 24);
+    ok_.setBounds(cancel_.getX() - 8 - 64, y, 64, 24);
+  }
+
+private:
+  void commit() {
+    const auto name = field_.text().trim();
+    if (name.isEmpty() || !onCommit_) return;
+    auto cb = onCommit_;
+    cb(name);  // callback hides the dialog on success
+  }
+
+  juce::String title_;
+  TextField field_;
+  PillButton ok_{"Save"};
+  PillButton cancel_{"Cancel"};
+  std::function<void(const juce::String&)> onCommit_;
+};
+
+class PresetRow : public juce::Component {
+public:
+  PresetRow(const PresetStore::Info& info, bool active, bool first, bool canUp, bool canDown,
+            std::function<void()> onLoad, std::function<void()> onRename,
+            std::function<void()> onRemove, std::function<void(int)> onMove)
+      : title_(info.name),
+        builtin_(info.builtin),
+        active_(active),
+        first_(first),
+        up_(Icon::ChevronUp, 24, 14),
+        down_(Icon::ChevronDown, 24, 14),
+        rename_(Icon::Pencil, 24, 14),
+        remove_(Icon::Trash2, 24, 15) {
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    setHelpText("Click to load this preset.");
+    load_ = std::move(onLoad);
+    if (!builtin_) {
+      for (auto* b : {&up_, &down_, &rename_, &remove_}) {
+        b->setActive(false);
+        addAndMakeVisible(*b);
+      }
+      up_.setTitle("Move up");
+      down_.setTitle("Move down");
+      rename_.setTitle("Rename preset");
+      remove_.setTitle("Delete preset");
+      up_.setHelpText("Move preset up.");
+      down_.setHelpText("Move preset down.");
+      rename_.setHelpText("Rename preset.");
+      remove_.setHelpText("Delete preset.");
+      up_.setEnabled(canUp);
+      down_.setEnabled(canDown);
+      up_.onClick = [cb = std::move(onMove)] { cb(-1); };
+      down_.onClick = [cb = std::move(onMove)] { cb(1); };
+      rename_.onClick = std::move(onRename);
+      remove_.onClick = std::move(onRemove);
+    }
+  }
+
+  int rowHeight() const { return 2 * 9 + 34 + (first_ ? 0 : 1); }
+
+  void paint(juce::Graphics& g) override {
+    if (!first_) {
+      g.setColour(theme::kBorder);
+      g.fillRect(0, 0, getWidth(), 1);
+    }
+    const auto box = contentBox();
+    int x = box.getX();
+    if (active_) {
+      t3k::ui::Icons::draw(
+          g, Icon::Check,
+          juce::Rectangle<float>(14.0f, 14.0f)
+              .withCentre({static_cast<float>(x + 8), static_cast<float>(box.getCentreY())}),
+          theme::kBrandYellow);
+      x += 22;
+    }
+    const int buttonsW = builtin_ ? 0 : (4 * 24 + 3 * 2 + 10);
+    const int textW = juce::jmax(10, box.getRight() - buttonsW - x);
+    const float top = static_cast<float>(box.getY() + (box.getHeight() - 34) / 2);
+    paint::cssLine(g, title_, static_cast<float>(x), top, static_cast<float>(lineHeightFor(14.0f)),
+                   static_cast<float>(textW), Fonts::sans(14.0f, true), theme::kWhite);
+    paint::cssLine(g, builtin_ ? "Built-in default" : "User preset", static_cast<float>(x),
+                   top + lineHeightFor(14.0f) + 2, static_cast<float>(lineHeightFor(11.0f)),
+                   static_cast<float>(textW), Fonts::sans(11.0f), theme::kSubtle);
+  }
+
+  void resized() override {
+    if (builtin_) return;
+    const auto box = contentBox();
+    const int y = box.getCentreY() - 12;
+    remove_.setBounds(box.getRight() - 24, y, 24, 24);
+    rename_.setBounds(remove_.getX() - 2 - 24, y, 24, 24);
+    down_.setBounds(rename_.getX() - 2 - 24, y, 24, 24);
+    up_.setBounds(down_.getX() - 2 - 24, y, 24, 24);
+  }
+
+  void mouseDown(const juce::MouseEvent&) override {
+    if (load_) load_();
+  }
+
+private:
+  juce::Rectangle<int> contentBox() const {
+    return getLocalBounds().withTrimmedTop(first_ ? 0 : 1).reduced(14, 9);
+  }
+
+  juce::String title_;
+  bool builtin_;
+  bool active_;
+  bool first_;
+  IconButton up_, down_, rename_, remove_;
+  std::function<void()> load_;
+};
+
+class PresetPanel : public juce::Component {
+public:
+  PresetPanel(Pitch3000Processor& processor,
+              std::function<void(const juce::String&, const juce::String&)> onRename)
+      : proc_(processor), onRename_(std::move(onRename)) {
+    search_.setPlaceholder("Search presets");
+    search_.setFont(Fonts::sans(12.5f));
+    search_.setLeadingIcon(Icon::Search, 13.0f, 10, theme::kMuted);
+    search_.setAccessibleLabel("Search presets");
+    search_.setHelpText("Search presets by name.");
+    search_.onChange = [this](const juce::String&) { refresh(); };
+    addAndMakeVisible(search_);
+
+    viewport_.setViewedComponent(&rowsHost_, false);
+    viewport_.setScrollBarsShown(true, false);
+    viewport_.setScrollBarThickness(8);
+    addAndMakeVisible(viewport_);
+    refresh();
+  }
+
+  void refresh() {
+    const auto all = proc_.listPresets();
+    const auto activeId = proc_.activePresetId();
+    const auto query = search_.text().trim();
+    int userCount = 0;
+    for (const auto& info : all)
+      if (!info.builtin) ++userCount;
+    int userIndex = 0;
+
+    rows_.clear();
+    rowsHost_.removeAllChildren();
+    bool first = true;
+    for (const auto& info : all) {
+      int myUserIndex = -1;
+      if (!info.builtin) {
+        myUserIndex = userIndex;
+        ++userIndex;
+      }
+      if (query.isNotEmpty() && !info.name.containsIgnoreCase(query)) continue;
+      const auto id = info.id;
+      const auto name = info.name;
+      auto row = std::make_unique<PresetRow>(
+          info, id == activeId, first, !info.builtin && myUserIndex > 0,
+          !info.builtin && myUserIndex < userCount - 1,
+          [this, id] {
+            if (proc_.loadPreset(id)) setVisible(false);
+          },
+          [this, id, name] {
+            if (onRename_) onRename_(id, name);
+          },
+          [this, id] {
+            proc_.removePreset(id);
+            refresh();
+          },
+          [this, id](int delta) {
+            proc_.movePreset(id, delta);
+            refresh();
+          });
+      first = false;
+      rows_.push_back(std::move(row));
+    }
+    for (auto& r : rows_) rowsHost_.addAndMakeVisible(*r);
+    empty_ = rows_.empty();
+    rowsHost_.setVisible(!empty_);
+    layoutRows();
+    repaint();
+  }
+
+  void paint(juce::Graphics& g) override {
+    g.fillAll(theme::kSurface);
+
+    g.setColour(theme::kWhite);
+    g.setFont(Fonts::sans(16.0f, true));
+    g.drawText("Presets", 24, 14, 300, 22, juce::Justification::centredLeft, false);
+
+    g.setColour(theme::kSubtle);
+    g.setFont(Fonts::sans(12.0f));
+    g.drawText("Click a preset to load it. Rename, reorder or remove your own presets.",
+               24, 40, 380, 18, juce::Justification::centredLeft, false);
+
+    paint::fill(g, kPresetCard.toFloat(), theme::kPanelCorner, theme::kPanelBg);
+    paint::border(g, kPresetCard.toFloat(), theme::kPanelCorner, theme::kBorder);
+
+    if (empty_) {
+      g.setColour(theme::kSubtle);
+      g.setFont(Fonts::sans(12.0f));
+      g.drawFittedText(search_.text().trim().isEmpty()
+                           ? "No user presets yet. Press + in the header to save the current settings."
+                           : "No matches.",
+                       kPresetCard.reduced(20), juce::Justification::centred, 3);
+    }
+
+    g.setColour(theme::kSubtle);
+    g.setFont(Fonts::mono(10.0f));
+    paint::cssLine(g, "Presets folder: " + proc_.presetStore.directory().getFullPathName(), 24.0f,
+                   514.0f, 14.0f, static_cast<float>(kDesignW - 48),
+                   Fonts::mono(10.0f), theme::kSubtle);
+  }
+
+  void resized() override {
+    search_.setBounds(kDesignW - 24 - 220, 12, 220, 26);
+    viewport_.setBounds(kPresetCard.reduced(1));
+    layoutRows();
+  }
+
+private:
+  void layoutRows() {
+    const int width = juce::jmax(1, viewport_.getWidth());
+    int y = 0;
+    for (auto& r : rows_) {
+      const int h = r->rowHeight();
+      r->setBounds(0, y, width, h);
+      y += h;
+    }
+    rowsHost_.setSize(width, juce::jmax(y, viewport_.getHeight()));
+  }
+
+  Pitch3000Processor& proc_;
+  TextField search_;
+  juce::Viewport viewport_;
+  juce::Component rowsHost_;
+  std::vector<std::unique_ptr<PresetRow>> rows_;
+  std::function<void(const juce::String&, const juce::String&)> onRename_;
   bool empty_ = true;
 };
 
@@ -703,14 +1042,71 @@ public:
     addChildComponent(*midiPanel_);
     midiPanel_->setBounds(0, kHeaderH, kDesignW, kDesignH - kHeaderH - kHintBarH);
 
+    // ---- Header preset bar + presets page --------------------------------
+    prevPreset_ = std::make_unique<IconButton>(Icon::ChevronLeft, 24, 16);
+    prevPreset_->setTitle("Previous preset");
+    prevPreset_->setHelpText("Previous preset: step back through the preset list.");
+    prevPreset_->onClick = [this] {
+      proc_.stepPreset(-1);
+      refreshPresetLabel();
+    };
+    addAndMakeVisible(*prevPreset_);
+    prevPreset_->setBounds(168, 16, 24, 24);
+
+    nameButton_ = std::make_unique<PresetNameButton>();
+    nameButton_->setBounds(192, 16, 152, 24);
+    nameButton_->onClick = [this] { togglePresets(); };
+    addAndMakeVisible(*nameButton_);
+
+    nextPreset_ = std::make_unique<IconButton>(Icon::ChevronRight, 24, 16);
+    nextPreset_->setTitle("Next preset");
+    nextPreset_->setHelpText("Next preset: step forward through the preset list.");
+    nextPreset_->onClick = [this] {
+      proc_.stepPreset(1);
+      refreshPresetLabel();
+    };
+    addAndMakeVisible(*nextPreset_);
+    nextPreset_->setBounds(346, 16, 24, 24);
+
+    savePreset_ = std::make_unique<IconButton>(Icon::Save, 24, 15);
+    savePreset_->setTitle("Save preset");
+    savePreset_->setHelpText("Save preset: store the current settings under a name.");
+    savePreset_->onClick = [this] { openSaveDialog(); };
+    addAndMakeVisible(*savePreset_);
+    savePreset_->setBounds(374, 16, 24, 24);
+
+    newPreset_ = std::make_unique<IconButton>(Icon::Plus, 24, 16);
+    newPreset_->setTitle("New preset");
+    newPreset_->setHelpText("New preset: save a copy of the current settings under a new name.");
+    newPreset_->onClick = [this] { openNewDialog(); };
+    addAndMakeVisible(*newPreset_);
+    newPreset_->setBounds(402, 16, 24, 24);
+
+    presetPanel_ = std::make_unique<PresetPanel>(
+        proc_, [this](const juce::String& id, const juce::String& currentName) {
+          openRenameDialog(id, currentName);
+        });
+    addChildComponent(*presetPanel_);
+    presetPanel_->setBounds(0, kHeaderH, kDesignW, kDesignH - kHeaderH - kHintBarH);
+
+    nameDialog_ = std::make_unique<PresetNameDialog>();
+    addChildComponent(*nameDialog_);
+    nameDialog_->setBounds(190, 150, 300, 104);
+
     startTimerHz(15);
     updateLatencyText();
+    refreshPresetLabel();
   }
 
   ~Root() override { stopTimer(); }
 
   void refreshMidiIfVisible() {
     if (midiPanel_ != nullptr && midiPanel_->isVisible()) midiPanel_->refresh();
+  }
+
+  void presetsChanged() {
+    refreshPresetLabel();
+    if (presetPanel_ != nullptr && presetPanel_->isVisible()) presetPanel_->refresh();
   }
 
   void paint(juce::Graphics& g) override {
@@ -770,12 +1166,78 @@ private:
 
   void toggleMidi() {
     const bool show = !midiPanel_->isVisible();
+    if (show) {
+      presetPanel_->setVisible(false);
+      nameDialog_->setVisible(false);
+      refreshPresetLabel();
+    }
     midiPanel_->setVisible(show);
     if (show) {
       midiPanel_->refresh();
       midiPanel_->toFront(false);
     }
     midiButton_->setOpen(show);
+  }
+
+  void togglePresets() {
+    const bool show = !presetPanel_->isVisible();
+    if (show) {
+      if (midiPanel_->isVisible()) {
+        midiPanel_->setVisible(false);
+        midiButton_->setOpen(false);
+      }
+      nameDialog_->setVisible(false);
+    }
+    presetPanel_->setVisible(show);
+    if (show) {
+      presetPanel_->refresh();
+      presetPanel_->toFront(false);
+    }
+    refreshPresetLabel();
+  }
+
+  void openSaveDialog() {
+    nameDialog_->open("Save Preset", "Save", proc_.suggestedSaveName(),
+                      [this](const juce::String& name) {
+                        if (proc_.savePresetAs(name)) {
+                          nameDialog_->setVisible(false);
+                          presetsChanged();
+                        }
+                      });
+    nameDialog_->setBounds(190, 150, 300, 104);
+    nameDialog_->toFront(true);
+  }
+
+  void openNewDialog() {
+    nameDialog_->open("New Preset", "Create", proc_.suggestedNewPresetName(),
+                      [this](const juce::String& name) {
+                        if (proc_.savePresetAs(name)) {
+                          nameDialog_->setVisible(false);
+                          presetsChanged();
+                        }
+                      });
+    nameDialog_->setBounds(190, 150, 300, 104);
+    nameDialog_->toFront(true);
+  }
+
+  void openRenameDialog(const juce::String& id, const juce::String& currentName) {
+    nameDialog_->open("Rename Preset", "Rename", currentName,
+                      [this, id](const juce::String& name) {
+                        if (proc_.renamePreset(id, name)) {
+                          nameDialog_->setVisible(false);
+                          presetsChanged();
+                        }
+                      });
+    nameDialog_->setBounds(190, 150, 300, 104);
+    nameDialog_->toFront(true);
+  }
+
+  void refreshPresetLabel() {
+    if (nameButton_ == nullptr) return;
+    auto label = proc_.activePresetName();
+    if (proc_.isPresetDirty()) label += " *";
+    nameButton_->setLabelText(label);
+    nameButton_->setOpen(presetPanel_ != nullptr && presetPanel_->isVisible());
   }
 
   void updateLatencyText() {
@@ -814,6 +1276,7 @@ private:
   void timerCallback() override {
     updateLatencyText();
     updateHoverHint();
+    refreshPresetLabel();
   }
 
   Pitch3000Processor& proc_;
@@ -827,6 +1290,10 @@ private:
   DimGroup gateDim_, pitchDim_, toneDim_;
   juce::Label latency_;
   std::unique_ptr<MidiPanel> midiPanel_;
+  std::unique_ptr<IconButton> prevPreset_, nextPreset_, savePreset_, newPreset_;
+  std::unique_ptr<PresetNameButton> nameButton_;
+  std::unique_ptr<PresetPanel> presetPanel_;
+  std::unique_ptr<PresetNameDialog> nameDialog_;
   juce::String hintText_;
 
   JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Root)
@@ -840,6 +1307,7 @@ Pitch3000Editor::Pitch3000Editor(Pitch3000Processor& processor)
   root_ = std::make_unique<Root>(processor_);
   addAndMakeVisible(*root_);
   processor_.midiMapBroadcaster.addChangeListener(this);
+  processor_.presetsChanged.addChangeListener(this);
 
   setResizable(true, true);
   setResizeLimits(kDesignW * 3 / 5, kDesignH * 3 / 5, kDesignW * 2, kDesignH * 2);
@@ -848,6 +1316,7 @@ Pitch3000Editor::Pitch3000Editor(Pitch3000Processor& processor)
 
 Pitch3000Editor::~Pitch3000Editor() {
   processor_.midiMapBroadcaster.removeChangeListener(this);
+  processor_.presetsChanged.removeChangeListener(this);
 }
 
 void Pitch3000Editor::paint(juce::Graphics& g) { g.fillAll(theme::kSurface); }
@@ -863,5 +1332,9 @@ void Pitch3000Editor::resized() {
 }
 
 void Pitch3000Editor::changeListenerCallback(juce::ChangeBroadcaster* source) {
-  if (source == &processor_.midiMapBroadcaster && root_ != nullptr) root_->refreshMidiIfVisible();
+  if (root_ == nullptr) return;
+  if (source == &processor_.midiMapBroadcaster)
+    root_->refreshMidiIfVisible();
+  else if (source == &processor_.presetsChanged)
+    root_->presetsChanged();
 }

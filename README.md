@@ -12,6 +12,17 @@ primitives (`Knob`, theme, fonts) are built directly from the submodule, so
 upstream fixes arrive by updating the submodule pointer. PITCH3000's own code
 lives in `minimal/`.
 
+## Presets
+
+Presets are plain readable XML files (`*.p3kpreset`) in the user's
+`PITCH3000/Presets` folder (JUCE `userApplicationDataDirectory`), with the list
+order kept in `order.json` next to them. The built-in **Default** preset loads
+GATE and PITCH enabled with every parameter at its default; user presets are
+saved from the header preset bar (`‹ name ▾ ›`, Save, New). New saves a copy
+of the current settings under a new name. Presets are also exposed as host
+programs (VST3/CLAP), so DAW program changes and MIDI program change messages
+switch them.
+
 ## Updates from TONE3000
 
 ```sh

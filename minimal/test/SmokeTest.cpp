@@ -113,9 +113,24 @@ int main(int argc, char** argv) {
     Pitch3000Processor proc;
     proc.setPlayConfigDetails(2, 2, 48000.0, 512);
     proc.prepareToPlay(48000.0, 512);
-    Pitch3000Editor editor(proc);
     const juce::File outDir(argv[2]);
+    const juce::File presetDir = outDir.getChildFile("presets-test");
+    presetDir.deleteRecursively();
+    proc.setPresetStoreDirectoryForTesting(presetDir);
+    Pitch3000Editor editor(proc);
     const bool mainOk = writeEditorShot(editor, outDir.getChildFile("pitch3000-main.png"));
+
+    setReal(proc, "pitchSemitones", -3.0f);
+    proc.savePresetAs("Lead Tone");
+    setReal(proc, "pitchSemitones", 0.0f);
+    setReal(proc, "gateThreshold", -50.0f);
+    proc.savePresetAs("Clean");
+    bool presetsOk = false;
+    if (auto* presetButton = findButtonByText(editor, "Preset")) {
+      if (presetButton->onClick) presetButton->onClick();
+      presetsOk = writeEditorShot(editor, outDir.getChildFile("pitch3000-presets.png"));
+      if (presetButton->onClick) presetButton->onClick();  // close the presets page
+    }
     bool midiOk = false;
     proc.midiMapper.setCcMapping("gateThreshold", 7);
     proc.midiMapper.setCcMapping("pitchEnabled", 21);
@@ -125,8 +140,9 @@ int main(int argc, char** argv) {
       if (midi->onClick) midi->onClick();
       midiOk = writeEditorShot(editor, outDir.getChildFile("pitch3000-midi.png"));
     }
-    std::printf("shots: main=%s midi=%s\n", mainOk ? "ok" : "FAIL", midiOk ? "ok" : "FAIL");
-    return mainOk && midiOk ? 0 : 1;
+    std::printf("shots: main=%s presets=%s midi=%s\n", mainOk ? "ok" : "FAIL",
+                presetsOk ? "ok" : "FAIL", midiOk ? "ok" : "FAIL");
+    return mainOk && presetsOk && midiOk ? 0 : 1;
   }
   const double sr = 48000.0;
   const int block = 512;
@@ -137,7 +153,12 @@ int main(int argc, char** argv) {
     proc.setPlayConfigDetails(2, 2, sr, block);
     proc.prepareToPlay(sr, block);
 
-    check(proc.getLatencySamples() == 0, "latency is 0 while pitch is off");
+    check(proc.getLatencySamples() == 768,
+          "Default preset: pitch on at 30 ms reports 768 samples (16 ms)");
+    check(getBool(proc, "gateEnabled") && getBool(proc, "pitchEnabled"),
+          "Default preset has GATE and PITCH enabled");
+    check(proc.activePresetId() == "default" && proc.activePresetName() == "Default",
+          "fresh instance starts on the Default preset");
 
     auto* win = dynamic_cast<juce::AudioParameterChoice*>(proc.parameters.getParameter("pitchWindow"));
     check(win != nullptr && win->choices.size() == 5, "pitchWindow exposes five choices");
@@ -149,6 +170,8 @@ int main(int argc, char** argv) {
       check(win->getIndex() == 2, "default window is 30 ms");
     }
 
+    setNorm(proc, "pitchEnabled", 0.0f);
+    check(proc.getLatencySamples() == 0, "latency is 0 while pitch is off");
     setNorm(proc, "pitchEnabled", 1.0f);
     check(proc.getLatencySamples() == 768, "pitch on at 30 ms reports 768 samples (16 ms)");
     setNorm(proc, "pitchWindow", 0.0f);
@@ -291,6 +314,98 @@ int main(int argc, char** argv) {
       }
     }
     check(foundMapping, "MIDI mapping restored from state");
+  }
+
+  // ---- Presets: store operations, Default, New copy, host programs -------
+  {
+    const auto tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                             .getChildFile("p3k_preset_test_" + juce::Uuid().toString());
+    tempDir.deleteRecursively();
+
+    Pitch3000Processor proc;
+    proc.setPlayConfigDetails(2, 2, sr, block);
+    proc.prepareToPlay(sr, block);
+    proc.setPresetStoreDirectoryForTesting(tempDir);
+
+    check(proc.listPresets().size() == 1 && proc.listPresets()[0].name == "Default",
+          "preset store lists built-in Default");
+    check(getBool(proc, "gateEnabled") && getBool(proc, "pitchEnabled"),
+          "Default preset has GATE and PITCH enabled with default settings");
+    check(proc.activePresetId() == "default" && proc.activePresetName() == "Default",
+          "starting preset is Default");
+
+    setReal(proc, "gateThreshold", -42.0f);
+    setReal(proc, "pitchSemitones", -5.0f);
+    check(proc.savePresetAs("Lead Tone"), "save current settings as Lead Tone");
+    const auto savedId = proc.activePresetId();
+    const auto afterSave = proc.listPresets();
+    check(afterSave.size() == 2 && afterSave[0].name == "Default" && afterSave[1].name == "Lead Tone",
+          "Lead Tone appears right after Default");
+    check(tempDir.getChildFile("Lead Tone.p3kpreset").existsAsFile(),
+          "preset file named after sanitised preset name");
+    check(!proc.isPresetDirty(), "saving clears the dirty mark");
+
+    setReal(proc, "gateThreshold", -10.0f);
+    check(proc.isPresetDirty(), "editing a parameter marks the preset dirty");
+    check(proc.loadPreset(savedId), "reload saved preset");
+    check(std::abs(getReal(proc, "gateThreshold") - (-42.0f)) < 0.01f &&
+              std::abs(getReal(proc, "pitchSemitones") - (-5.0f)) < 0.01f && !proc.isPresetDirty(),
+          "loading a preset restores its parameters");
+
+    setReal(proc, "gateThreshold", -30.0f);
+    check(proc.savePresetAs("Lead Tone"), "save over existing preset name");
+    check(proc.listPresets().size() == 2 && proc.activePresetId() == savedId,
+          "overwriting keeps the same id and preset count");
+    check(std::abs(getReal(proc, "gateThreshold") - (-30.0f)) < 0.01f, "overwritten value persisted");
+
+    setReal(proc, "pitchSemitones", 7.0f);
+    const auto newName = proc.suggestedNewPresetName();
+    check(newName == "Preset 1", "New suggests the free name Preset 1");
+    check(proc.savePresetAs(newName), "New saves a copy of current settings under a new name");
+    const auto afterNew = proc.listPresets();
+    check(afterNew.size() == 3 && afterNew.back().name == "Preset 1", "copy added to preset list");
+    const auto copyId = proc.activePresetId();
+    check(copyId != savedId, "copy becomes the active preset");
+    check(std::abs(getReal(proc, "pitchSemitones") - 7.0f) < 0.01f, "copy keeps current settings");
+
+    check(proc.renamePreset(copyId, "Solo"), "rename Preset 1 to Solo");
+    check(proc.listPresets()[2].name == "Solo", "renamed preset appears in list");
+    check(tempDir.getChildFile("Solo.p3kpreset").existsAsFile() &&
+              !tempDir.getChildFile("Preset 1.p3kpreset").existsAsFile(),
+          "rename moves the file to the new name");
+    check(proc.movePreset(copyId, -1) && proc.listPresets()[1].name == "Solo",
+          "move preset up changes order");
+    check(tempDir.getChildFile("order.json").existsAsFile(), "order.json persisted");
+
+    check(!proc.renamePreset("default", "X"), "built-in Default cannot be renamed");
+    check(!proc.removePreset("default"), "built-in Default cannot be removed");
+    check(proc.savePresetAs("Default") && proc.activePresetName() == "Default 2",
+          "saving under a reserved Default name creates Default 2");
+
+    check(proc.removePreset(copyId), "remove a user preset");
+    check(proc.listPresets().size() == 3 && !tempDir.getChildFile("Solo.p3kpreset").existsAsFile(),
+          "removed preset file is gone");
+    check(proc.getNumPrograms() == static_cast<int>(proc.listPresets().size()),
+          "host program count matches preset list");
+    check(proc.getProgramName(0) == "Default" && proc.getProgramName(1) == "Lead Tone",
+          "host program names follow preset order");
+    proc.setCurrentProgram(1);
+    check(std::abs(getReal(proc, "gateThreshold") - (-30.0f)) < 0.01f,
+          "host program change loads the preset at that index");
+
+    juce::MemoryBlock state;
+    proc.getStateInformation(state);
+    Pitch3000Processor restored;
+    restored.setPlayConfigDetails(2, 2, sr, block);
+    restored.prepareToPlay(sr, block);
+    restored.setPresetStoreDirectoryForTesting(tempDir);
+    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    check(restored.activePresetName() == "Lead Tone", "active preset name restored from state");
+    check(proc.presetStore.sanitizeStem("a/b:c*d?e\"f<g>h|i") == "a-b-c-d-e-f-g-h-i",
+          "sanitizeStem replaces forbidden characters");
+    check(proc.presetStore.sanitizeStem("...") == "Preset", "sanitizeStem falls back to Preset");
+
+    tempDir.deleteRecursively();
   }
 
   std::printf(failures == 0 ? "ALL PASS\n" : "%d FAILURE(S)\n", failures);
