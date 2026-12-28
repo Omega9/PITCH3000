@@ -1,10 +1,14 @@
 # PITCH3000
 
+**English** · [Русский](README.ru.md)
+
 A minimal pitch-shifter + noise-gate audio plugin (VST3, CLAP, Standalone) for
 guitar rigs. It is the input stage of TONE3000 — input gain, noise gate,
 polyphonic pitch shifter, three-band tone stack and output gain — with NAM/IR
 processing, the tone catalog and all networking removed. Put it before another
 guitar plugin to transpose or sweep the instrument before it is processed.
+
+![](screenshot.webp)
 
 TONE3000 is included as a git submodule (`external/tone3000`) pinned to a known
 commit: the DSP (`NoiseGate.h`, `PitchShift.cpp`, `MidiMapper.cpp`) and the UI
