@@ -1,0 +1,46 @@
+name: macOS (optional)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos_universal:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Cache CPM libraries
+        uses: actions/cache@v4
+        with:
+          path: libs
+          key: libs-${{ runner.os }}-${{ hashFiles('minimal/CMakeLists.txt', '.gitmodules') }}
+          restore-keys: |
+            libs-${{ runner.os }}-
+
+      - name: Configure
+        run: >
+          cmake -B build -S minimal
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          -DP3K_BUILD_SMOKE_TEST=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Smoke test
+        run: ./build/P3KSmokeTest_artefacts/Release/P3KSmokeTest
+
+      - name: Package
+        run: python3 tools/package.py --platform macos-universal --build-dir build --config Release --output-dir dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos-universal
+          path: dist/*
+          if-no-files-found: error
